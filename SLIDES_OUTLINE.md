@@ -1,6 +1,6 @@
 # Roteiro da Apresentação — BCC362 (TP3)
 **Tema:** Replicação e Tolerância a Falhas com Raft (Trilha A — A4) sobre Cluster Sync Naimi–Tréhel  
-**Equipe:** Kevin, Mateus e Crescêncio  
+**Equipe:** Kevin e Mateus  
 **Duração:** 25 minutos (Arquitetura 4 min | Replicação 5 min | Demonstração 8 min | Resultados 3 min | Discussão 5 min)
 
 ---

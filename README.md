@@ -2,7 +2,7 @@
 
 **Disciplina:** BCC362 — Sistemas Distribuídos (UFOP)  
 **Professor:** Joubert Lima  
-**Equipe:** Kevin, Mateus e Crescêncio  
+**Equipe:** Kevin e Mateus  
 **Branch do TP3:** `tp3` *(a branch `main` preserva intacto o código e relatório originais do TP2)*  
 **Opção Escolhida:**
 - **Cluster Sync (herdado do TP2):** Trilha A — A7: Algoritmo de **Naimi–Tréhel** (1996)
@@ -42,7 +42,7 @@ flowchart LR
     C1 -->|"POST /client/request"| N1
     N1 -->|"BEGIN / END"| OBS
     C1 -.->|"ATTEMPT / FINAL"| OBS
-    N1 -->|"POST /store/write<br/>307 redirect -> Leader"| S1
+    N1 -->|"POST /store/write<br/>307 redirect → Leader"| S1
     N1 -.->|"Telemetria HTTP"| DASH
     S1 -.->|"Status Raft"| DASH
     OBS -.->|"Eventos"| DASH
@@ -59,7 +59,7 @@ Cada nó do Sync recebe `STORE_PEERS` (lista de endpoints do Store) e um `STORE_
 
 ## 2. Protocolo Raft Implementado (`store.py`) e Garantias de $R$
 
-O módulo [store.py](file:///home/mateus/dev/sd2/store.py) implementa o consenso Raft (Ongaro & Ousterhout, 2014) sobre HTTP/JSON sem dependências externas:
+O módulo [store.py](store.py) implementa o consenso Raft (Ongaro & Ousterhout, 2014) sobre HTTP/JSON sem dependências externas:
 
 - **Persistência Durável (WAL antes dos RPCs):** Cada réplica mantém em `{DATA_DIR}/{STORE_ID}/`:
   - `meta.json`: `current_term` e `voted_for`, gravados atomicamente via arquivo temporário + `flush()` + `os.fsync()` + `os.replace()`.
@@ -215,7 +215,7 @@ python3 verifier.py --observer http://localhost:9000 --stores http://localhost:7
 ```
 
 ### 6.4. Execução Distribuída na Oracle Cloud (Docker Swarm — 3 VMs)
-O arquivo [docker-stack.yml](file:///home/mateus/dev/sd2/docker-stack.yml) posiciona `store1` na `vm1`, `store2` na `vm2` e `store3` na `vm3`, com volumes persistentes e `restart_policy: condition: none` para testes reais de queda de réplica entre máquinas virtuais distintas:
+O arquivo [docker-stack.yml](docker-stack.yml) posiciona `store1` na `vm1`, `store2` na `vm2` e `store3` na `vm3`, com volumes persistentes e `restart_policy: condition: none` para testes reais de queda de réplica entre máquinas virtuais distintas:
 ```bash
 # Em cada uma das 3 VMs:
 docker build -t cluster-sync:latest .
@@ -234,7 +234,7 @@ python3 results/generate_charts_tp3.py
 
 ## 7. Resultados Experimentais e Análise (25 Rodadas Reais)
 
-Todos os cenários F2 foram executados com **3 repetições independentes** (`seeds = 52, 62, 72`), 5 clientes × 10 pedidos (**50 pedidos por rodada**, intervalo `0.15–0.50 s`), mais a validação explícita de *fencing* F1 (`f1_fencing_validation`, 5 pedidos). Os arquivos completos estão em [metrics_tp3_local.csv](file:///home/mateus/dev/sd2/results/metrics_tp3_local.csv), [metrics_tp3_local.json](file:///home/mateus/dev/sd2/results/metrics_tp3_local.json) e [results/logs/](file:///home/mateus/dev/sd2/results/logs/).
+Todos os cenários F2 foram executados com **3 repetições independentes** (`seeds = 52, 62, 72`), 5 clientes × 10 pedidos (**50 pedidos por rodada**, intervalo `0.15–0.50 s`), mais a validação explícita de *fencing* F1 (`f1_fencing_validation`, 5 pedidos). Os arquivos completos estão em [metrics_tp3_local.csv](results/metrics_tp3_local.csv), [metrics_tp3_local.json](results/metrics_tp3_local.json) e [results/logs/](results/logs/).
 
 ### 7.1. Resumo Consolidado por Cenário (Médias das Repetições)
 

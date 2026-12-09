@@ -6,7 +6,7 @@
     <title>Cluster Sync & Cluster Store (Raft TP3) — Painel de Controle</title>
     <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="/static/style.css?v=20261209_tp3">
+    <link rel="stylesheet" href="/static/style.css?v=20261209_tp3_v2">
     <style>
         .topology-legend {
             display: flex;
@@ -204,33 +204,69 @@
         </div>
     </div>
 
-    <!-- CONTROLE DE FALHAS F2 & TESTES TP3 (CLUSTER STORE RAFT) -->
-    <div class="test-controls-bar fault-controls-bar" id="fault-controls-bar">
-        <div class="test-controls-title" style="color: #fb923c;">🔥 Falhas F2 &amp; Verificação (Raft):</div>
-
-        <button class="btn-danger" onclick="crashLeader()">👑💀 Derrubar Líder</button>
-
-        <div class="manual-nodes-group" id="store-fault-buttons">
-            <button class="btn-node-step" id="btn-store-toggle-store1" onclick="toggleStoreCrashRecover('store1')">💀 Crash store1</button>
-            <button class="btn-node-step" id="btn-store-toggle-store2" onclick="toggleStoreCrashRecover('store2')">💀 Crash store2</button>
-            <button class="btn-node-step" id="btn-store-toggle-store3" onclick="toggleStoreCrashRecover('store3')">💀 Crash store3</button>
+    <!-- CENTRO DE CONTROLE TP3: FALHAS F2, HOOKS & AUDITORIA -->
+    <section class="tp3-control-grid" id="fault-controls-bar">
+        <!-- Card 1: Queda & Reintegração (F2 Momento 1) -->
+        <div class="tp3-card">
+            <div class="tp3-card-head">
+                <span class="tp3-card-title">⚡ Queda &amp; Reintegração (F2 · M1)</span>
+                <span class="tp3-status-pill pill-ok" id="tp3-quorum-pill">Líder: -- • Quórum 0/3</span>
+            </div>
+            <div class="tp3-btn-row">
+                <button class="btn-danger" onclick="crashLeader()">👑 Derrubar Líder</button>
+                <button class="tp3-btn-outline" onclick="recoverAllStores()">🔄 Restaurar Todas</button>
+            </div>
+            <div class="tp3-replica-chips">
+                <button class="tp3-chip-btn" id="btn-store-toggle-store1" onclick="toggleStoreCrashRecover('store1')">
+                    <span class="tp3-chip-dot"></span><span>Derrubar store1</span>
+                </button>
+                <button class="tp3-chip-btn" id="btn-store-toggle-store2" onclick="toggleStoreCrashRecover('store2')">
+                    <span class="tp3-chip-dot"></span><span>Derrubar store2</span>
+                </button>
+                <button class="tp3-chip-btn" id="btn-store-toggle-store3" onclick="toggleStoreCrashRecover('store3')">
+                    <span class="tp3-chip-dot"></span><span>Derrubar store3</span>
+                </button>
+            </div>
+            <div class="tp3-hint">Derrube um seguidor (0 ms downtime) ou o líder (~0,7 s eleição) e observe a convergência após restaurar.</div>
         </div>
 
-        <div class="test-select-group">
-            <select id="hook-preset-select" title="Selecionar Hook controlado da Família F2">
-                <option value="m2b_crash">M2b: Crash pós-commit / pré-ACK (Dedup)</option>
-                <option value="m2a_crash">M2a: Crash pré-WAL (Pedido perdido)</option>
-                <option value="m3a_conflict">M3a: Crash pós-WAL rep=0 (Conflito Log)</option>
-                <option value="m3b_partial">M3b: Crash rep=1 (Eleição + NOOP)</option>
-                <option value="m2b_pause">M2b: Pausa 5s pré-ACK (Timeout cliente)</option>
-            </select>
-            <button class="btn-warning" onclick="armSelectedHook()">🪝 Armar Hook</button>
-            <button class="btn-secondary" onclick="clearAllHooks()" title="Limpar hooks armados">🧹 Limpar</button>
+        <!-- Card 2: Hooks Controlados (F2 Momentos 2 e 3) -->
+        <div class="tp3-card">
+            <div class="tp3-card-head">
+                <span class="tp3-card-title">🪝 Hooks Controlados (F2 · M2 e M3)</span>
+                <span class="tp3-status-pill" id="tp3-hook-pill">Nenhum hook armado</span>
+            </div>
+            <div class="tp3-btn-row">
+                <select id="hook-preset-select" class="tp3-hook-select" title="Selecionar Hook controlado da Família F2">
+                    <option value="m2b_crash">M2b: Crash pós-commit / pré-ACK (Dedup)</option>
+                    <option value="m2a_crash">M2a: Crash pré-WAL (Pedido perdido)</option>
+                    <option value="m3a_conflict">M3a: Crash pós-WAL rep=0 (Conflito Log)</option>
+                    <option value="m3b_partial">M3b: Crash rep=1 (Eleição + NOOP)</option>
+                    <option value="m2b_pause">M2b: Pausa 5s pré-ACK (Timeout cliente)</option>
+                </select>
+            </div>
+            <div class="tp3-btn-row">
+                <button class="btn-warning" onclick="armSelectedHook()">🪝 Armar no Líder</button>
+                <button class="tp3-btn-outline" onclick="clearAllHooks()">Limpar Hooks</button>
+            </div>
+            <div class="tp3-hint">Dispara automaticamente na próxima escrita ao líder Raft. Depois dispare um acesso manual ou carga.</div>
         </div>
 
-        <button class="btn-info" onclick="testFencingF1()">🛡️ Testar Fencing F1</button>
-        <button class="btn-success" onclick="runVerifierNow()">✅ Verificar 4 Classes</button>
-    </div>
+        <!-- Card 3: Segurança & Auditoria (F1 / Seção 8) -->
+        <div class="tp3-card">
+            <div class="tp3-card-head">
+                <span class="tp3-card-title">🛡️ Segurança &amp; Auditoria (F1 / Seção 8)</span>
+            </div>
+            <div class="tp3-btn-row">
+                <button class="btn-info" onclick="testFencingF1()">🛡️ Testar Fencing (F1)</button>
+                <button class="btn-success" onclick="runVerifierNow()">✅ Auditar 4 Classes</button>
+            </div>
+            <div class="tp3-feedback" id="tp3-control-feedback">
+                Pronto. Use os controles ao lado ou dispare carga para auditar R.
+            </div>
+            <div class="tp3-hint">Valida bloqueio 409 de escrita atrasada (Fencing) e cruza clientes × réplicas Raft.</div>
+        </div>
+    </section>
 
     <!-- BANNER DE ALERTA DE VIOLAÇÃO DE EXCLUSÃO MÚTUA (PROVA DE INSTRUMENTAÇÃO) -->
     <div id="violation-banner" class="violation-alert" style="display: none;">
@@ -2159,14 +2195,46 @@
 
             const replicas = st.replicas || {};
             const ids = Object.keys(replicas).sort();
+            const aliveCount = ids.filter(id => replicas[id]?.alive).length;
+            const totalCount = ids.length || 3;
+            const majority = Math.floor(totalCount / 2) + 1;
+
+            const quorumPill = document.getElementById('tp3-quorum-pill');
+            if (quorumPill) {
+                const lTxt = st.leader_id || 'Sem Líder';
+                quorumPill.innerText = `Líder: ${lTxt} • Termo ${st.term ?? 0} • Quórum ${aliveCount}/${totalCount}`;
+                quorumPill.className = (st.leader_id && aliveCount >= majority)
+                    ? 'tp3-status-pill pill-ok'
+                    : 'tp3-status-pill pill-warn';
+            }
+
+            const armedHooks = [];
+            ids.forEach(id => {
+                const hk = replicas[id]?.active_hooks || [];
+                if (hk.length > 0) armedHooks.push(`${id}: ${hk.join(', ')}`);
+            });
+            const hookPill = document.getElementById('tp3-hook-pill');
+            if (hookPill) {
+                if (armedHooks.length > 0) {
+                    hookPill.innerText = `Armado (${armedHooks.join(' | ')})`;
+                    hookPill.className = 'tp3-status-pill pill-warn';
+                } else {
+                    hookPill.innerText = 'Nenhum hook armado';
+                    hookPill.className = 'tp3-status-pill';
+                }
+            }
+
             const cardsEl = document.getElementById('store-cards-container');
             if (cardsEl && ids.length > 0) {
                 cardsEl.innerHTML = ids.map(sid => {
                     const r = replicas[sid];
-                    const role = r.alive ? (r.role || 'FOLLOWER') : 'CRASHED';
+                    const isAlive = Boolean(r.alive);
+                    const role = isAlive ? (r.role || 'FOLLOWER') : 'CRASHED';
                     const roleClass = `store-card-${role.toLowerCase()}`;
                     const roleEmoji = role === 'LEADER' ? '👑' : (role === 'CRASHED' ? '💀' : (role === 'CANDIDATE' ? '🟠' : '🔵'));
                     const hooksTxt = (r.active_hooks && r.active_hooks.length > 0) ? r.active_hooks.join(', ') : 'nenhum';
+                    const btnCls = isAlive ? 'store-card-action' : 'store-card-action action-recover';
+                    const btnLbl = isAlive ? `Derrubar ${sid}` : `🔄 Reintegrar ${sid}`;
                     return `
                         <div class="store-card ${roleClass}">
                             <div class="store-card-header">
@@ -2182,24 +2250,23 @@
                                 <span>Conflitos: <b>${r.log_conflicts_resolved ?? 0}</b></span>
                                 <span style="grid-column: 1 / span 2; color: #94a3b8;">Hooks: ${hooksTxt}</span>
                             </div>
+                            <button class="${btnCls}" onclick="toggleStoreCrashRecover('${sid}')">${btnLbl}</button>
                         </div>
                     `;
                 }).join('');
             }
 
-            // Atualiza botões Crash/Reintegrar conforme estado vivo
+            // Atualiza chips Crash/Reintegrar conforme estado vivo
             ['store1', 'store2', 'store3'].forEach(sid => {
                 const btn = document.getElementById(`btn-store-toggle-${sid}`);
                 const rep = replicas[sid];
                 if (btn && rep) {
                     if (rep.alive) {
-                        btn.innerText = `💀 Crash ${sid}`;
-                        btn.style.borderColor = '#ef4444';
-                        btn.style.color = '#fca5a5';
+                        btn.className = 'tp3-chip-btn';
+                        btn.innerHTML = `<span class="tp3-chip-dot"></span><span>Derrubar ${sid}</span>`;
                     } else {
-                        btn.innerText = `🔄 Reintegrar ${sid}`;
-                        btn.style.borderColor = '#2ecc71';
-                        btn.style.color = '#86efac';
+                        btn.className = 'tp3-chip-btn chip-crashed';
+                        btn.innerHTML = `<span class="tp3-chip-dot"></span><span>Reintegrar ${sid}</span>`;
                     }
                 }
             });
@@ -2254,27 +2321,51 @@
             `;
         }
 
+        function setTp3Feedback(msg, isError = false) {
+            const el = document.getElementById('tp3-control-feedback');
+            if (!el) return;
+            el.innerText = msg;
+            el.style.borderLeftColor = isError ? '#ef4444' : '#2ecc71';
+            el.style.color = isError ? '#fca5a5' : '#e2e8f0';
+        }
+
         async function crashLeader() {
             const resp = await fetch('/api/store/crash-leader', { method: 'POST' });
             const data = await resp.json();
             if (!resp.ok) {
-                alert(data.error || 'Erro ao derrubar líder.');
+                setTp3Feedback(data.error || 'Erro ao derrubar líder.', true);
                 return;
             }
             if (data.store) { currentStoreState = data.store; renderStorePanel(); }
+            setTp3Feedback(`Líder derrubado (${data.store_id || 'store'}). Eleição Raft em curso...`);
+        }
+
+        async function recoverAllStores() {
+            setTp3Feedback('Restaurando réplicas caídas e aguardando catch-up...');
+            const resp = await fetch('/api/store/recover-all', { method: 'POST' });
+            const data = await resp.json();
+            if (!resp.ok) {
+                setTp3Feedback(data.error || 'Erro ao restaurar réplicas.', true);
+                return;
+            }
+            if (data.store) { currentStoreState = data.store; renderStorePanel(); }
+            const rec = data.recovered || [];
+            setTp3Feedback(rec.length > 0 ? `Restauradas: ${rec.join(', ')}` : 'Todas as réplicas já estavam ativas.');
         }
 
         async function toggleStoreCrashRecover(storeId) {
             const rep = (currentStoreState.replicas || {})[storeId];
             const isAlive = rep ? rep.alive : true;
             const endpoint = isAlive ? `/api/store/crash/${storeId}` : `/api/store/recover/${storeId}`;
+            setTp3Feedback(`${isAlive ? 'Derrubando' : 'Reintegrando'} ${storeId}...`);
             const resp = await fetch(endpoint, { method: 'POST' });
             const data = await resp.json();
             if (!resp.ok) {
-                alert(data.error || `Erro em ${storeId}`);
+                setTp3Feedback(data.error || `Erro em ${storeId}`, true);
                 return;
             }
             if (data.store) { currentStoreState = data.store; renderStorePanel(); }
+            setTp3Feedback(`${storeId}: ${isAlive ? 'derrubado com sucesso.' : 'reintegrado ao cluster Raft.'}`);
         }
 
         async function armSelectedHook() {
@@ -2296,28 +2387,36 @@
             });
             const data = await resp.json();
             if (!resp.ok) {
-                alert(data.error || 'Erro ao armar hook.');
+                setTp3Feedback(data.error || 'Erro ao armar hook.', true);
                 return;
             }
             if (data.store) { currentStoreState = data.store; renderStorePanel(); }
+            setTp3Feedback(`Hook armado em ${data.target}: ${body.hook}. Dispare um acesso agora.`);
         }
 
         async function clearAllHooks() {
             const resp = await fetch('/api/store/clear-hooks', { method: 'POST' });
             const data = await resp.json();
             if (data.store) { currentStoreState = data.store; renderStorePanel(); }
+            setTp3Feedback('Todos os hooks foram limpos.');
         }
 
         async function testFencingF1() {
+            setTp3Feedback('Executando teste de escrita atrasada (Fencing F1)...');
             const resp = await fetch('/api/store/test-fencing', { method: 'POST' });
             const data = await resp.json();
             if (data.store) { currentStoreState = data.store; renderStorePanel(); }
+            const r = data.response || {};
+            setTp3Feedback(`Fencing F1: token ${data.stale_token} (< max ${data.max_fence}) → ${r.status || 'erro'}`);
         }
 
         async function runVerifierNow() {
+            setTp3Feedback('Executando auditoria Sync × Store...');
             const resp = await fetch('/api/verifier');
             const rep = await resp.json();
             renderVerifierBox(rep);
+            const c = rep.classification_counts || {};
+            setTp3Feedback(`Auditoria: ${c.applied_once ?? 0} ok • ${c.applied_multiple ?? 0} dup • ${rep.lost_confirmed_count ?? 0} perdas`, !rep.passed);
         }
     </script>
 </body>

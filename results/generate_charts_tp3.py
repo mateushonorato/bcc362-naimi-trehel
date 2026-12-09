@@ -14,6 +14,7 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 import matplotlib.pyplot as plt
+import matplotlib.ticker as mticker
 import numpy as np
 
 plt.rcParams.update(
@@ -107,11 +108,16 @@ def plot_latency(data: dict):
                 fontweight="bold",
             )
 
-    ax.set_title("Latência Ponta a Ponta por Cenário de Falha (p50 vs. p95)")
-    ax.set_ylabel("Latência (ms)")
+    ax.set_yscale("log")
+    ax.set_title("Latência Ponta a Ponta por Cenário de Falha (p50 vs. p95 — Escala Log)")
+    ax.set_ylabel("Latência (ms, escala log)")
     ax.set_xticks(x)
     ax.set_xticklabels([LABELS[k] for k in keys])
-    ax.set_ylim(0, max(p95s + [100]) * 1.18)
+    ax.set_ylim(5, 25000)
+    yticks = [10, 50, 100, 500, 1000, 5000, 10000]
+    ax.set_yticks(yticks)
+    ax.get_yaxis().set_major_formatter(mticker.ScalarFormatter())
+    ax.yaxis.set_minor_formatter(mticker.NullFormatter())
     ax.legend(loc="upper left")
     plt.savefig(CHARTS_DIR / "01_latencia_p50_p95_cenarios.png")
     plt.close()
@@ -144,6 +150,19 @@ def plot_recovery(data: dict):
                     fontsize=7.5,
                     fontweight="bold",
                 )
+
+    if keys and keys[0] == "f2_m1_follower_idle":
+        ax.annotate(
+            "0 ms downtime /\n0 ms recuperação",
+            xy=(x[0] - w / 2, 40),
+            xytext=(x[0] - 0.08, 2850),
+            arrowprops=dict(arrowstyle="->", color="#c53030", lw=1.2),
+            bbox=dict(boxstyle="round,pad=0.3", fc="#fff5f5", ec="#c53030", alpha=0.95),
+            ha="center",
+            fontsize=8,
+            fontweight="bold",
+            color="#9b2c2c",
+        )
 
     ax.set_title("Tempos de Indisponibilidade, Recuperação de Líder e Catch-up na Reintegração")
     ax.set_ylabel("Tempo (ms)")
@@ -224,8 +243,8 @@ def plot_verifier(data: dict):
     ax.set_ylabel("Número de Pedidos")
     ax.set_xticks(x)
     ax.set_xticklabels([LABELS[k] for k in keys])
-    ax.set_ylim(0, max(once + [50]) * 1.22)
-    ax.legend(loc="upper right")
+    ax.set_ylim(0, 68)
+    ax.legend(loc="upper center", ncol=3, framealpha=0.95)
     plt.savefig(CHARTS_DIR / "04_classificacao_verificador.png")
     plt.close()
 

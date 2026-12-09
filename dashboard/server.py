@@ -808,6 +808,33 @@ async def api_recover_store(store_id: str):
         return JSONResponse(status_code=400, content={"error": str(e)})
 
 
+def recover_all_stores_sync() -> dict:
+    snap = poll_stores_sync()
+    crashed = [sid for sid, info in snap.get("replicas", {}).items() if not info.get("alive")]
+    for sid in crashed:
+        recover_store_sync(sid)
+    snap = poll_stores_sync()
+    return {"status": "recovered_all", "recovered": crashed, "store": snap}
+
+
+@app.post("/api/store/recover-all")
+async def api_recover_all_stores():
+    try:
+        res = await asyncio.to_thread(recover_all_stores_sync)
+        rec_list = res.get("recovered", [])
+        msg = (
+            f"[STORE] 🔄 Todas as réplicas restauradas: {', '.join(rec_list)}"
+            if rec_list
+            else "[STORE] Todas as réplicas Raft já estão ativas."
+        )
+        append_dashboard_log(msg, sender="sistema", kw_hint="STORE")
+        await manager.broadcast({"type": "LOG", "node_id": "sistema", "message": msg})
+        await manager.broadcast({"type": "STORE_SNAPSHOT", "store": res["store"]})
+        return res
+    except Exception as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
+
+
 @app.post("/api/store/crash-leader")
 async def api_crash_leader():
     snap = await asyncio.to_thread(poll_stores_sync)
