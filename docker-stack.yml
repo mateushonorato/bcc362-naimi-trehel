@@ -3,6 +3,11 @@ networks:
     driver: overlay
     attachable: true
 
+volumes:
+  store1_data:
+  store2_data:
+  store3_data:
+
 services:
   observer:
     image: cluster-sync:latest
@@ -14,6 +19,81 @@ services:
       placement:
         constraints: [node.labels.vm == vm1]
 
+  store1:
+    image: cluster-sync:latest
+    command: ["python", "store.py"]
+    environment:
+      STORE_ID: "store1"
+      PORT: "7000"
+      DATA_DIR: "/data/raft"
+      STORE_PEERS: "store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000"
+      HEARTBEAT_INTERVAL_MS: "${HEARTBEAT_INTERVAL_MS:-120}"
+      ELECTION_TIMEOUT_MIN_MS: "${ELECTION_TIMEOUT_MIN_MS:-450}"
+      ELECTION_TIMEOUT_MAX_MS: "${ELECTION_TIMEOUT_MAX_MS:-900}"
+      RPC_TIMEOUT_MS: "${RPC_TIMEOUT_MS:-300}"
+      STORE_COMMIT_TIMEOUT_S: "${STORE_COMMIT_TIMEOUT_S:-4.0}"
+      DASHBOARD_URL: "http://dashboard:8080"
+    volumes:
+      - store1_data:/data/raft
+    networks: [syncnet]
+    ports:
+      - "7001:7000"
+    deploy:
+      restart_policy:
+        condition: none
+      placement:
+        constraints: [node.labels.vm == vm1]
+
+  store2:
+    image: cluster-sync:latest
+    command: ["python", "store.py"]
+    environment:
+      STORE_ID: "store2"
+      PORT: "7000"
+      DATA_DIR: "/data/raft"
+      STORE_PEERS: "store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000"
+      HEARTBEAT_INTERVAL_MS: "${HEARTBEAT_INTERVAL_MS:-120}"
+      ELECTION_TIMEOUT_MIN_MS: "${ELECTION_TIMEOUT_MIN_MS:-450}"
+      ELECTION_TIMEOUT_MAX_MS: "${ELECTION_TIMEOUT_MAX_MS:-900}"
+      RPC_TIMEOUT_MS: "${RPC_TIMEOUT_MS:-300}"
+      STORE_COMMIT_TIMEOUT_S: "${STORE_COMMIT_TIMEOUT_S:-4.0}"
+      DASHBOARD_URL: "http://dashboard:8080"
+    volumes:
+      - store2_data:/data/raft
+    networks: [syncnet]
+    ports:
+      - "7002:7000"
+    deploy:
+      restart_policy:
+        condition: none
+      placement:
+        constraints: [node.labels.vm == vm2]
+
+  store3:
+    image: cluster-sync:latest
+    command: ["python", "store.py"]
+    environment:
+      STORE_ID: "store3"
+      PORT: "7000"
+      DATA_DIR: "/data/raft"
+      STORE_PEERS: "store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000"
+      HEARTBEAT_INTERVAL_MS: "${HEARTBEAT_INTERVAL_MS:-120}"
+      ELECTION_TIMEOUT_MIN_MS: "${ELECTION_TIMEOUT_MIN_MS:-450}"
+      ELECTION_TIMEOUT_MAX_MS: "${ELECTION_TIMEOUT_MAX_MS:-900}"
+      RPC_TIMEOUT_MS: "${RPC_TIMEOUT_MS:-300}"
+      STORE_COMMIT_TIMEOUT_S: "${STORE_COMMIT_TIMEOUT_S:-4.0}"
+      DASHBOARD_URL: "http://dashboard:8080"
+    volumes:
+      - store3_data:/data/raft
+    networks: [syncnet]
+    ports:
+      - "7003:7000"
+    deploy:
+      restart_policy:
+        condition: none
+      placement:
+        constraints: [node.labels.vm == vm3]
+
   node1:
     image: cluster-sync:latest
     command: ["python", "node.py"]
@@ -22,8 +102,10 @@ services:
       INITIAL_FATHER: ""
       HAS_TOKEN: "true"
       SYNC_ENABLED: "${SYNC_ENABLED:-true}"
-      CS_MIN_SLEEP: "${CS_MIN_SLEEP:-0.2}"
-      CS_MAX_SLEEP: "${CS_MAX_SLEEP:-1.0}"
+      SIMULATE_CS_SLEEP: "${SIMULATE_CS_SLEEP:-false}"
+      STORE_PEERS: "http://store1:7000,http://store2:7000,http://store3:7000"
+      STORE_PREFERRED_URL: "http://store1:7000"
+      STORE_WRITE_TIMEOUT: "${STORE_WRITE_TIMEOUT:-4.5}"
     networks: [syncnet]
     ports:
       - "8001:8000"
@@ -39,8 +121,10 @@ services:
       INITIAL_FATHER: "node1"
       HAS_TOKEN: "false"
       SYNC_ENABLED: "${SYNC_ENABLED:-true}"
-      CS_MIN_SLEEP: "${CS_MIN_SLEEP:-0.2}"
-      CS_MAX_SLEEP: "${CS_MAX_SLEEP:-1.0}"
+      SIMULATE_CS_SLEEP: "${SIMULATE_CS_SLEEP:-false}"
+      STORE_PEERS: "http://store1:7000,http://store2:7000,http://store3:7000"
+      STORE_PREFERRED_URL: "http://store2:7000"
+      STORE_WRITE_TIMEOUT: "${STORE_WRITE_TIMEOUT:-4.5}"
     networks: [syncnet]
     ports:
       - "8002:8000"
@@ -56,8 +140,10 @@ services:
       INITIAL_FATHER: "node1"
       HAS_TOKEN: "false"
       SYNC_ENABLED: "${SYNC_ENABLED:-true}"
-      CS_MIN_SLEEP: "${CS_MIN_SLEEP:-0.2}"
-      CS_MAX_SLEEP: "${CS_MAX_SLEEP:-1.0}"
+      SIMULATE_CS_SLEEP: "${SIMULATE_CS_SLEEP:-false}"
+      STORE_PEERS: "http://store1:7000,http://store2:7000,http://store3:7000"
+      STORE_PREFERRED_URL: "http://store3:7000"
+      STORE_WRITE_TIMEOUT: "${STORE_WRITE_TIMEOUT:-4.5}"
     networks: [syncnet]
     ports:
       - "8003:8000"
@@ -73,8 +159,10 @@ services:
       INITIAL_FATHER: "node1"
       HAS_TOKEN: "false"
       SYNC_ENABLED: "${SYNC_ENABLED:-true}"
-      CS_MIN_SLEEP: "${CS_MIN_SLEEP:-0.2}"
-      CS_MAX_SLEEP: "${CS_MAX_SLEEP:-1.0}"
+      SIMULATE_CS_SLEEP: "${SIMULATE_CS_SLEEP:-false}"
+      STORE_PEERS: "http://store1:7000,http://store2:7000,http://store3:7000"
+      STORE_PREFERRED_URL: "http://store1:7000"
+      STORE_WRITE_TIMEOUT: "${STORE_WRITE_TIMEOUT:-4.5}"
     networks: [syncnet]
     ports:
       - "8004:8000"
@@ -90,8 +178,10 @@ services:
       INITIAL_FATHER: "node1"
       HAS_TOKEN: "false"
       SYNC_ENABLED: "${SYNC_ENABLED:-true}"
-      CS_MIN_SLEEP: "${CS_MIN_SLEEP:-0.2}"
-      CS_MAX_SLEEP: "${CS_MAX_SLEEP:-1.0}"
+      SIMULATE_CS_SLEEP: "${SIMULATE_CS_SLEEP:-false}"
+      STORE_PEERS: "http://store1:7000,http://store2:7000,http://store3:7000"
+      STORE_PREFERRED_URL: "http://store2:7000"
+      STORE_WRITE_TIMEOUT: "${STORE_WRITE_TIMEOUT:-4.5}"
     networks: [syncnet]
     ports:
       - "8005:8000"
@@ -105,11 +195,13 @@ services:
     environment:
       CLIENT_ID: "client1"
       TARGET_URL: "http://node1:8000"
+      OBSERVER_URL: "http://observer:9000"
       NUM_REQUESTS: "${NUM_REQUESTS:-10}"
       CLIENT_MIN_SLEEP: "${CLIENT_MIN_SLEEP:-1.0}"
       CLIENT_MAX_SLEEP: "${CLIENT_MAX_SLEEP:-5.0}"
       RANDOM_SEED: "${RANDOM_SEED:-42}"
-      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-300.0}"
+      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-8.0}"
+      CLIENT_MAX_RETRIES: "${CLIENT_MAX_RETRIES:-12}"
     networks: [syncnet]
     deploy:
       restart_policy:
@@ -123,11 +215,13 @@ services:
     environment:
       CLIENT_ID: "client2"
       TARGET_URL: "http://node2:8000"
+      OBSERVER_URL: "http://observer:9000"
       NUM_REQUESTS: "${NUM_REQUESTS:-10}"
       CLIENT_MIN_SLEEP: "${CLIENT_MIN_SLEEP:-1.0}"
       CLIENT_MAX_SLEEP: "${CLIENT_MAX_SLEEP:-5.0}"
       RANDOM_SEED: "${RANDOM_SEED:-42}"
-      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-300.0}"
+      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-8.0}"
+      CLIENT_MAX_RETRIES: "${CLIENT_MAX_RETRIES:-12}"
     networks: [syncnet]
     deploy:
       restart_policy:
@@ -141,11 +235,13 @@ services:
     environment:
       CLIENT_ID: "client3"
       TARGET_URL: "http://node3:8000"
+      OBSERVER_URL: "http://observer:9000"
       NUM_REQUESTS: "${NUM_REQUESTS:-10}"
       CLIENT_MIN_SLEEP: "${CLIENT_MIN_SLEEP:-1.0}"
       CLIENT_MAX_SLEEP: "${CLIENT_MAX_SLEEP:-5.0}"
       RANDOM_SEED: "${RANDOM_SEED:-42}"
-      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-300.0}"
+      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-8.0}"
+      CLIENT_MAX_RETRIES: "${CLIENT_MAX_RETRIES:-12}"
     networks: [syncnet]
     deploy:
       restart_policy:
@@ -159,11 +255,13 @@ services:
     environment:
       CLIENT_ID: "client4"
       TARGET_URL: "http://node4:8000"
+      OBSERVER_URL: "http://observer:9000"
       NUM_REQUESTS: "${NUM_REQUESTS:-10}"
       CLIENT_MIN_SLEEP: "${CLIENT_MIN_SLEEP:-1.0}"
       CLIENT_MAX_SLEEP: "${CLIENT_MAX_SLEEP:-5.0}"
       RANDOM_SEED: "${RANDOM_SEED:-42}"
-      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-300.0}"
+      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-8.0}"
+      CLIENT_MAX_RETRIES: "${CLIENT_MAX_RETRIES:-12}"
     networks: [syncnet]
     deploy:
       restart_policy:
@@ -177,11 +275,13 @@ services:
     environment:
       CLIENT_ID: "client5"
       TARGET_URL: "http://node5:8000"
+      OBSERVER_URL: "http://observer:9000"
       NUM_REQUESTS: "${NUM_REQUESTS:-10}"
       CLIENT_MIN_SLEEP: "${CLIENT_MIN_SLEEP:-1.0}"
       CLIENT_MAX_SLEEP: "${CLIENT_MAX_SLEEP:-5.0}"
       RANDOM_SEED: "${RANDOM_SEED:-42}"
-      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-300.0}"
+      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-8.0}"
+      CLIENT_MAX_RETRIES: "${CLIENT_MAX_RETRIES:-12}"
     networks: [syncnet]
     deploy:
       restart_policy:

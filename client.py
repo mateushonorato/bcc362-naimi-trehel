@@ -1,84 +1,234 @@
 """
-client.py — Gerador de Carga do Cluster Sync
+client.py — Gerador de Carga do Cluster Sync + Rastreamento TP3
 BCC362 — Sistemas Distribuídos | UFOP | Professor Joubert Lima
 
-Cada instância deste script representa um cliente independente que envia
-pedidos sequenciais de escrita ao recurso compartilhado R, sempre por meio
-de um único nó do Cluster Sync (seu "ponto de entrada").
-
-Comportamento conforme o enunciado (Seção 2 do PDF):
-  - Cada pedido é identificado de forma única por request_id = (CLIENT_ID, seq).
-  - O cliente aguarda o COMMITTED do nó (bloqueio síncrono) antes de continuar.
-  - Entre pedidos, dorme um intervalo aleatório de CLIENT_MIN_SLEEP a CLIENT_MAX_SLEEP.
-  - Alta Contenção: CLIENT_MIN_SLEEP = CLIENT_MAX_SLEEP = 0 (pedidos imediatos).
-  - Carga Desigual: client1 usa intervalo de 0,1 a 0,3 s; demais usam 1 a 5 s.
+Envia de 10 a 50 pedidos sequenciais identificados por request_id = (CLIENT_ID, seq).
+Diferenciais do TP3:
+  - Timeout configurável (CLIENT_TIMEOUT, padrão 8.0s) para distinguir respostas
+    lenta/perdida e classificar resultado desconhecido (UNKNOWN).
+  - Reenvios preservam estritamente o MESMO request_id para acionar e comprovar
+    a deduplicação atômica no Cluster Store Raft.
+  - Medição de latência total por pedido com relógio monotônico (p50/p95).
+  - Registro estruturado de tentativas e resultados finais no Observer e em JSONL.
 """
 
 import json
 import os
 import random
+import signal
 import time
+import urllib.error
 import urllib.request
 
 # ---------------------------------------------------------------------------
-# Configuração via variáveis de ambiente (injetadas pelo Docker Compose/Swarm)
+# Configuração via variáveis de ambiente
 # ---------------------------------------------------------------------------
-CLIENT_ID     = os.environ.get("CLIENT_ID", "client1")
-TARGET_URL    = os.environ.get("TARGET_URL", "http://node1:8000")
-NUM_REQUESTS  = int(os.environ.get("NUM_REQUESTS", "10"))    # 10 a 50 conforme enunciado
-MIN_SLEEP     = float(os.environ.get("CLIENT_MIN_SLEEP", "1.0"))
-MAX_SLEEP     = float(os.environ.get("CLIENT_MAX_SLEEP", "5.0"))
-RANDOM_SEED   = int(os.environ.get("RANDOM_SEED", "42"))
+CLIENT_ID = os.environ.get("CLIENT_ID", "client1")
+TARGET_URL = os.environ.get("TARGET_URL", "http://node1:8000").rstrip("/")
+OBSERVER_URL = os.environ.get("OBSERVER_URL", "http://observer:9000").rstrip("/")
+NUM_REQUESTS = int(os.environ.get("NUM_REQUESTS", "10"))
+MIN_SLEEP = float(os.environ.get("CLIENT_MIN_SLEEP", "1.0"))
+MAX_SLEEP = float(os.environ.get("CLIENT_MAX_SLEEP", "5.0"))
+RANDOM_SEED = int(os.environ.get("RANDOM_SEED", "42"))
 
-# Timeout da requisição HTTP: o cliente pode ficar bloqueado por longos períodos
-# na alta contenção (todos os nós disputando), por isso o default é 300 s.
-CLIENT_TIMEOUT = float(os.environ.get("CLIENT_TIMEOUT", "300.0"))
+CLIENT_TIMEOUT = float(os.environ.get("CLIENT_TIMEOUT", "8.0"))
+CLIENT_MAX_RETRIES = int(os.environ.get("CLIENT_MAX_RETRIES", "12"))
+RETRY_BASE_DELAY = float(os.environ.get("RETRY_BASE_DELAY", "0.5"))
+RETRY_MAX_DELAY = float(os.environ.get("RETRY_MAX_DELAY", "2.0"))
+CLIENT_LOG_DIR = os.environ.get("CLIENT_LOG_DIR", "/data/clients")
 
-# Inicialização da semente com (RANDOM_SEED, CLIENT_ID) para garantir que cada
-# cliente tenha uma sequência pseudoaleatória reproduzível e distinta dos demais.
-random.seed(f"{RANDOM_SEED}-{CLIENT_ID}")
+rng = random.Random(f"{RANDOM_SEED}-{CLIENT_ID}")
 
 
-def send_with_retry(url, body):
-    """Envia uma requisição HTTP POST e retenta indefinidamente em caso de falha.
+def append_local_log(record: dict) -> None:
+    if not CLIENT_LOG_DIR:
+        return
+    try:
+        os.makedirs(CLIENT_LOG_DIR, exist_ok=True)
+        path = os.path.join(CLIENT_LOG_DIR, f"{CLIENT_ID}.jsonl")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
-    O cliente não desiste: se o nó alvo ainda estiver inicializando ou sofrendo
-    atraso de rede, aguarda 1 segundo e tenta novamente. Isso é compatível com
-    o pressuposto de canal confiável sem quedas do enunciado do TP2.
 
-    Retorna o JSON da resposta quando bem-sucedido.
-    """
-    while True:
+def send_audit(record: dict) -> None:
+    append_local_log(record)
+    if not OBSERVER_URL:
+        return
+    body = json.dumps(record, ensure_ascii=False).encode("utf-8")
+    for _ in range(3):
         try:
             req = urllib.request.Request(
-                url, data=body,
+                f"{OBSERVER_URL}/audit/client",
+                data=body,
                 headers={"Content-Type": "application/json"},
-                method="POST"
+                method="POST",
             )
-            with urllib.request.urlopen(req, timeout=CLIENT_TIMEOUT) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                resp.read()
+            return
         except Exception:
-            time.sleep(1.0)
+            time.sleep(0.2)
+
+
+def send_once(url: str, body: bytes, timeout_s: float) -> tuple[str, int, dict]:
+    """Executa uma tentativa HTTP POST e classifica o desfecho."""
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if resp.status == 200 and data.get("status") == "COMMITTED":
+                return "COMMITTED", 200, data
+            return data.get("status", "UNKNOWN"), resp.status, data
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            data = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            data = {"raw": raw}
+        if e.code == 409:
+            return "STALE_FENCING_TOKEN", 409, data
+        return "UNKNOWN_HTTP", e.code, data
+    except TimeoutError:
+        return "UNKNOWN_TIMEOUT", 0, {"reason": "CLIENT_HTTP_TIMEOUT"}
+    except Exception as e:
+        msg = str(e)
+        if "timed out" in msg.lower():
+            return "UNKNOWN_TIMEOUT", 0, {"reason": msg}
+        return "CONNECT_ERROR", 0, {"reason": msg}
+
+
+def execute_request_with_retries(seq: int) -> dict:
+    req_id = f"{CLIENT_ID}-{seq:03d}"
+    body = json.dumps(
+        {"resource": "R", "request_id": req_id, "client_id": CLIENT_ID}
+    ).encode("utf-8")
+
+    req_start = time.monotonic()
+    saw_unknown = False
+    last_data: dict = {}
+
+    max_attempts = 1 + max(0, CLIENT_MAX_RETRIES)
+    for attempt in range(1, max_attempts + 1):
+        att_start = time.monotonic()
+        outcome, http_code, data = send_once(
+            f"{TARGET_URL}/client/request", body, CLIENT_TIMEOUT
+        )
+        att_ms = (time.monotonic() - att_start) * 1000.0
+        last_data = data
+
+        send_audit(
+            {
+                "event": "ATTEMPT",
+                "client_id": CLIENT_ID,
+                "request_id": req_id,
+                "seq": seq,
+                "attempt": attempt,
+                "outcome": outcome,
+                "http_code": http_code,
+                "attempt_latency_ms": round(att_ms, 2),
+                "store_leader": data.get("store_leader"),
+                "term": data.get("term"),
+                "log_index": data.get("log_index"),
+                "r_value": data.get("r_value"),
+                "deduplicated": bool(data.get("deduplicated", False)),
+                "reason": data.get("reason"),
+            }
+        )
+
+        if outcome == "COMMITTED":
+            total_ms = (time.monotonic() - req_start) * 1000.0
+            final_rec = {
+                "event": "FINAL",
+                "client_id": CLIENT_ID,
+                "request_id": req_id,
+                "seq": seq,
+                "outcome": "COMMITTED",
+                "attempts": attempt,
+                "latency_ms": round(total_ms, 2),
+                "wait_ms": round(float(data.get("wait_ms", 0.0)), 2),
+                "fencing_token": data.get("fencing_token"),
+                "store_leader": data.get("store_leader"),
+                "term": data.get("term"),
+                "log_index": data.get("log_index"),
+                "r_value": data.get("r_value"),
+                "deduplicated": bool(data.get("deduplicated", False)),
+                "replicas_acked": data.get("replicas_acked"),
+            }
+            send_audit(final_rec)
+            return final_rec
+
+        if outcome == "STALE_FENCING_TOKEN":
+            total_ms = (time.monotonic() - req_start) * 1000.0
+            final_rec = {
+                "event": "FINAL",
+                "client_id": CLIENT_ID,
+                "request_id": req_id,
+                "seq": seq,
+                "outcome": "STALE_FENCING_TOKEN",
+                "attempts": attempt,
+                "latency_ms": round(total_ms, 2),
+                "reason": data.get("reason", "STALE_FENCING_TOKEN"),
+            }
+            send_audit(final_rec)
+            return final_rec
+
+        if outcome in ("UNKNOWN_HTTP", "UNKNOWN_TIMEOUT"):
+            saw_unknown = True
+
+        print(
+            f"[{CLIENT_ID}] {req_id} tentativa {attempt}/{max_attempts} -> {outcome} "
+            f"({data.get('reason', '')}); reenviando com mesmo request_id...",
+            flush=True,
+        )
+        if attempt < max_attempts:
+            delay = min(
+                RETRY_MAX_DELAY,
+                RETRY_BASE_DELAY * (1.4 ** (attempt - 1)),
+            ) + rng.uniform(0.0, 0.2)
+            time.sleep(delay)
+
+    total_ms = (time.monotonic() - req_start) * 1000.0
+    final_outcome = "UNKNOWN" if saw_unknown else "NOT_APPLIED"
+    final_rec = {
+        "event": "FINAL",
+        "client_id": CLIENT_ID,
+        "request_id": req_id,
+        "seq": seq,
+        "outcome": final_outcome,
+        "attempts": max_attempts,
+        "latency_ms": round(total_ms, 2),
+        "reason": last_data.get("reason", final_outcome),
+    }
+    send_audit(final_rec)
+    return final_rec
 
 
 if __name__ == "__main__":
-    print(f"[{CLIENT_ID}] Iniciando {NUM_REQUESTS} pedidos para {TARGET_URL}", flush=True)
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    print(
+        f"[{CLIENT_ID}] Iniciando {NUM_REQUESTS} pedidos para {TARGET_URL} "
+        f"(timeout={CLIENT_TIMEOUT}s, max_retries={CLIENT_MAX_RETRIES})",
+        flush=True,
+    )
 
     for seq in range(1, NUM_REQUESTS + 1):
-        # request_id único no formato (client_id, número_sequencial com zero-padding)
-        # Exemplo: "client1-001", "client3-042"
-        req_id = f"{CLIENT_ID}-{seq:03d}"
-        body   = json.dumps({"resource": "R", "request_id": req_id}).encode("utf-8")
-
-        # Bloqueia até receber COMMITTED do nó (que só responde após sair da SC)
-        result = send_with_retry(f"{TARGET_URL}/client/request", body)
+        res = execute_request_with_retries(seq)
         print(
-            f"[{CLIENT_ID}] {req_id} -> {result['status']} (espera={result['wait_ms']:.2f}ms)",
-            flush=True
+            f"[{CLIENT_ID}] {res['request_id']} -> {res['outcome']} "
+            f"| att={res['attempts']} | lat={res['latency_ms']:.2f}ms "
+            f"| R={res.get('r_value')} | dedup={res.get('deduplicated', False)} "
+            f"| leader={res.get('store_leader')}",
+            flush=True,
         )
 
-        # Aguarda o intervalo aleatório entre pedidos (não aplicado após o último)
         if seq < NUM_REQUESTS and MAX_SLEEP > 0:
-            time.sleep(random.uniform(MIN_SLEEP, MAX_SLEEP))
+            time.sleep(rng.uniform(MIN_SLEEP, MAX_SLEEP))
 
     print(f"[{CLIENT_ID}] Concluiu todos os {NUM_REQUESTS} pedidos.", flush=True)

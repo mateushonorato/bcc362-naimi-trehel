@@ -1,28 +1,17 @@
 """
-observer.py — Verificador Passivo de Exclusão Mútua
+observer.py — Verificador Passivo de Exclusão Mútua e Coletor de Auditoria (TP3)
 BCC362 — Sistemas Distribuídos | UFOP | Professor Joubert Lima
 
-Implementa o observador passivo exigido pela Seção 7 do enunciado do TP2.
-Recebe notificações BEGIN e END de todos os nós ao entrarem e saírem da
-seção crítica simulada, e mantém a contagem de acessos ativos a R.
-
-Propriedade verificada: exclusão mútua — em qualquer instante, no máximo
-UM processo deve estar executando a seção crítica (active_entries.size <= 1).
-
-IMPORTANTE: O observador é um instrumento de medição, NÃO um mecanismo de
-autorização. Ele apenas registra e detecta sobreposições; a permissão de
-entrada é concedida exclusivamente pelo protocolo Naimi–Tréhel dos nós.
-Isso permite verificar a propriedade sem depender de comparação de relógios
-físicos entre máquinas distintas (cada BEGIN/END é processado na ordem de
-chegada ao observador).
-
-Endpoints expostos:
-  POST /event  — recebe eventos BEGIN e END dos nós.
-  GET  /stats  — retorna métricas agregadas (consultado por collect_metrics.py).
+Mantém o papel passivo de instrumentação do TP2:
+  - Recebe BEGIN e END dos nós do Cluster Sync para acusar sobreposições na SC.
+  - Consolida eventos de auditoria enviados pelos clientes (ATTEMPT / FINAL)
+    em /audit/client e expõe /audit/report para verificação cruzada pelo
+    verifier.py e coleta de latências p50/p95.
 """
 
 import json
 import os
+import signal
 import threading
 import time
 import urllib.request
@@ -30,52 +19,63 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DASHBOARD_URL = os.environ.get("DASHBOARD_URL", "http://dashboard:8080")
 
+
 def notify_dashboard(payload):
-    """Envia evento ao Dashboard Web de forma assíncrona sem bloquear o observador."""
     if not DASHBOARD_URL:
         return
+
     def _send():
         try:
             body = json.dumps(payload).encode("utf-8")
             req = urllib.request.Request(
-                f"{DASHBOARD_URL}/event", data=body,
+                f"{DASHBOARD_URL}/event",
+                data=body,
                 headers={"Content-Type": "application/json"},
-                method="POST"
+                method="POST",
             )
             with urllib.request.urlopen(req, timeout=1.0) as resp:
                 resp.read()
         except Exception:
             pass
+
     threading.Thread(target=_send, daemon=True).start()
 
-# ---------------------------------------------------------------------------
-# Estado global do observador (protegido por lock para acesso thread-safe)
-# ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Estado global do observador (thread-safe)
+# ---------------------------------------------------------------------------
 lock = threading.Lock()
 
-# Conjunto de (node_id, req_id) atualmente dentro da seção crítica.
-# Se len(active_entries) > 1 ao receber um BEGIN, há sobreposição (violação).
-active_entries = set()
+active_entries: set[tuple[str, str]] = set()
+total_completed = 0
+overlap_events = 0
+max_concurrent = 0
 
-total_completed = 0   # Total de acessos completados (recebeu END)
-overlap_events  = 0   # Número de BEGIN recebidos com outro processo já ativo (violações)
-max_concurrent  = 0   # Máximo de processos simultâneos observado
-
-# Histórico circular dos últimos MAX_HISTORY eventos (para diagnóstico e replay)
-history     = []
+history: list[dict] = []
 MAX_HISTORY = 1000
+
+# Auditoria TP3 dos clientes
+client_attempts: list[dict] = []
+client_finals: dict[str, dict] = {}
 
 
 class ObserverHandler(BaseHTTPRequestHandler):
-    """Handler HTTP do observador."""
-
     def log_message(self, format, *args):
-        # Suprime os logs padrão do servidor HTTP para manter o stdout limpo.
         return
+
+    def _write_json(self, code: int, payload: dict):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self):
         global total_completed, overlap_events, max_concurrent
+
+        length = int(self.headers.get("Content-Length", 0))
+        data = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
 
         if self.path == "/reset":
             with lock:
@@ -84,105 +84,136 @@ class ObserverHandler(BaseHTTPRequestHandler):
                 overlap_events = 0
                 max_concurrent = 0
                 history.clear()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(json.dumps({"status": "ok"}).encode("utf-8"))
+                client_attempts.clear()
+                client_finals.clear()
+            self._write_json(200, {"status": "ok"})
             return
 
-        length     = int(self.headers.get("Content-Length", 0))
-        data       = json.loads(self.rfile.read(length).decode("utf-8"))
-        event_type = data["event"]       # "BEGIN" ou "END"
-        node_id    = data["node_id"]
-        req_id     = data["request_id"]
-        ts         = time.time()         # timestamp físico apenas para o histórico interno
+        if self.path == "/audit/client":
+            ev_kind = data.get("event", "ATTEMPT")
+            req_id = data.get("request_id")
+            with lock:
+                rec = dict(data)
+                rec.setdefault("ts", time.time())
+                if ev_kind == "ATTEMPT":
+                    client_attempts.append(rec)
+                elif ev_kind == "FINAL" and req_id:
+                    client_finals[req_id] = rec
+            self._write_json(200, {"status": "ok"})
+            return
+
+        if self.path != "/event":
+            self._write_json(404, {"error": "Endpoint não encontrado"})
+            return
+
+        event_type = data["event"]  # "BEGIN" ou "END"
+        node_id = data["node_id"]
+        req_id = data["request_id"]
+        ts = time.time()
 
         with lock:
+            current_count = len(active_entries)
             if event_type == "BEGIN":
-                # Um nó entrou na seção crítica: registra no conjunto de ativos
                 active_entries.add((node_id, req_id))
                 current_count = len(active_entries)
-
-                # Atualiza o pico de concorrência observado
                 if current_count > max_concurrent:
                     max_concurrent = current_count
-
                 active_nodes_list = [n for n, _ in active_entries]
-
                 if current_count > 1:
-                    # VIOLAÇÃO: mais de um processo simultâneo na SC
                     overlap_events += 1
                     print(
                         f"[VIOLACAO] Sobreposicao detectada! Ativos: {active_nodes_list} | req={req_id}",
-                        flush=True
+                        flush=True,
                     )
                 else:
-                    # Acesso exclusivo confirmado (comportamento esperado com sync ativo)
                     print(
                         f"[OBSERVER] BEGIN | node={node_id} | req={req_id} | ativos={current_count}",
-                        flush=True
+                        flush=True,
                     )
-
             elif event_type == "END":
-                # Nó saiu da seção crítica: remove do conjunto de ativos
                 active_entries.discard((node_id, req_id))
                 total_completed += 1
                 print(
                     f"[OBSERVER] END   | node={node_id} | req={req_id} | ativos={len(active_entries)}",
-                    flush=True
+                    flush=True,
                 )
 
-            # Registra no histórico circular (usado para diagnóstico e replay no Dashboard)
             if len(history) >= MAX_HISTORY:
                 history.pop(0)
-            history.append({
-                "ts":     ts,
-                "event":  event_type,
-                "node":   node_id,
-                "req_id": req_id,
-                "active": len(active_entries)
-            })
-
-            is_overlap = (event_type == "BEGIN" and current_count > 1)
+            history.append(
+                {
+                    "ts": ts,
+                    "event": event_type,
+                    "node": node_id,
+                    "req_id": req_id,
+                    "active": len(active_entries),
+                }
+            )
+            is_overlap = event_type == "BEGIN" and current_count > 1
             active_cnt = len(active_entries)
             active_nodes_now = sorted(list(set(n for n, _ in active_entries)))
 
-        notify_dashboard({
-            "type": "OBSERVER",
-            "event": event_type,
-            "node_id": node_id,
-            "request_id": req_id,
-            "overlap": is_overlap,
-            "active_count": active_cnt,
-            "active_nodes": active_nodes_now
-        })
-
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(json.dumps({"status": "ok"}).encode("utf-8"))
+        notify_dashboard(
+            {
+                "type": "OBSERVER",
+                "event": event_type,
+                "node_id": node_id,
+                "request_id": req_id,
+                "overlap": is_overlap,
+                "active_count": active_cnt,
+                "active_nodes": active_nodes_now,
+            }
+        )
+        self._write_json(200, {"status": "ok"})
 
     def do_GET(self):
         if self.path == "/stats":
-            # Retorna as métricas agregadas consultadas pelo collect_metrics.py
-            # após cada rodada de testes para registrar o resultado do experimento.
             with lock:
                 payload = {
-                    "active_now":      [n for n, _ in active_entries],
+                    "active_now": [n for n, _ in active_entries],
                     "total_completed": total_completed,
-                    "overlap_events":  overlap_events,
-                    "max_concurrent":  max_concurrent
+                    "overlap_events": overlap_events,
+                    "max_concurrent": max_concurrent,
                 }
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(json.dumps(payload, indent=2).encode("utf-8"))
+            self._write_json(200, payload)
+        elif self.path == "/audit/report":
+            with lock:
+                finals = dict(client_finals)
+                attempts = list(client_attempts)
+            committed = sum(1 for v in finals.values() if v.get("outcome") == "COMMITTED")
+            unknown = sum(1 for v in finals.values() if v.get("outcome") == "UNKNOWN")
+            stale_fencing = sum(
+                1 for v in finals.values() if v.get("outcome") == "STALE_FENCING_TOKEN"
+            )
+            not_applied = sum(
+                1 for v in finals.values() if v.get("outcome") == "NOT_APPLIED"
+            )
+            total_retries = sum(max(0, int(v.get("attempts", 1)) - 1) for v in finals.values())
+            dedup_hits = sum(1 for v in finals.values() if v.get("deduplicated"))
+            self._write_json(
+                200,
+                {
+                    "summary": {
+                        "total_requests": len(finals),
+                        "committed": committed,
+                        "unknown": unknown,
+                        "stale_fencing": stale_fencing,
+                        "not_applied": not_applied,
+                        "total_attempts": len(attempts),
+                        "total_retries": total_retries,
+                        "client_dedup_hits": dedup_hits,
+                    },
+                    "final_by_request": finals,
+                    "attempts": attempts,
+                },
+            )
         else:
             self.send_response(404)
             self.end_headers()
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     print("[OBSERVER] Iniciando na porta 9000...", flush=True)
     server = ThreadingHTTPServer(("0.0.0.0", 9000), ObserverHandler)
     server.serve_forever()

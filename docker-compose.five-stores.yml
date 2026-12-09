@@ -1,0 +1,74 @@
+services:
+  store1:
+    environment:
+      STORE_PEERS: "store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000,store4=http://store4:7000,store5=http://store5:7000"
+
+  store2:
+    environment:
+      STORE_PEERS: "store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000,store4=http://store4:7000,store5=http://store5:7000"
+
+  store3:
+    environment:
+      STORE_PEERS: "store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000,store4=http://store4:7000,store5=http://store5:7000"
+
+  store4:
+    build: .
+    image: sd2-tp3:latest
+    command: ["python", "store.py"]
+    restart: "no"
+    environment:
+      STORE_ID: "store4"
+      PORT: "7000"
+      DATA_DIR: "/data/raft"
+      STORE_PEERS: "store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000,store4=http://store4:7000,store5=http://store5:7000"
+      HEARTBEAT_INTERVAL_MS: "${HEARTBEAT_INTERVAL_MS:-120}"
+      ELECTION_TIMEOUT_MIN_MS: "${ELECTION_TIMEOUT_MIN_MS:-450}"
+      ELECTION_TIMEOUT_MAX_MS: "${ELECTION_TIMEOUT_MAX_MS:-900}"
+      RPC_TIMEOUT_MS: "${RPC_TIMEOUT_MS:-300}"
+      STORE_COMMIT_TIMEOUT_S: "${STORE_COMMIT_TIMEOUT_S:-4.0}"
+      DASHBOARD_URL: "http://dashboard:8080"
+    volumes:
+      - store4_data:/data/raft
+    ports:
+      - "7004:7000"
+
+  store5:
+    build: .
+    image: sd2-tp3:latest
+    command: ["python", "store.py"]
+    restart: "no"
+    environment:
+      STORE_ID: "store5"
+      PORT: "7000"
+      DATA_DIR: "/data/raft"
+      STORE_PEERS: "store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000,store4=http://store4:7000,store5=http://store5:7000"
+      HEARTBEAT_INTERVAL_MS: "${HEARTBEAT_INTERVAL_MS:-120}"
+      ELECTION_TIMEOUT_MIN_MS: "${ELECTION_TIMEOUT_MIN_MS:-450}"
+      ELECTION_TIMEOUT_MAX_MS: "${ELECTION_TIMEOUT_MAX_MS:-900}"
+      RPC_TIMEOUT_MS: "${RPC_TIMEOUT_MS:-300}"
+      STORE_COMMIT_TIMEOUT_S: "${STORE_COMMIT_TIMEOUT_S:-4.0}"
+      DASHBOARD_URL: "http://dashboard:8080"
+    volumes:
+      - store5_data:/data/raft
+    ports:
+      - "7005:7000"
+
+  node1:
+    environment:
+      STORE_PEERS: "http://store1:7000,http://store2:7000,http://store3:7000,http://store4:7000,http://store5:7000"
+  node2:
+    environment:
+      STORE_PEERS: "http://store1:7000,http://store2:7000,http://store3:7000,http://store4:7000,http://store5:7000"
+  node3:
+    environment:
+      STORE_PEERS: "http://store1:7000,http://store2:7000,http://store3:7000,http://store4:7000,http://store5:7000"
+  node4:
+    environment:
+      STORE_PEERS: "http://store1:7000,http://store2:7000,http://store3:7000,http://store4:7000,http://store5:7000"
+  node5:
+    environment:
+      STORE_PEERS: "http://store1:7000,http://store2:7000,http://store3:7000,http://store4:7000,http://store5:7000"
+
+volumes:
+  store4_data:
+  store5_data:

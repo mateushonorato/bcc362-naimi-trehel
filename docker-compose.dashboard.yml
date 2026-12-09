@@ -1,4 +1,4 @@
-name: tp2-dashboard
+name: tp3-dashboard
 
 services:
   dashboard:
@@ -11,10 +11,12 @@ services:
       PORT: "8080"
       RUNNING_IN_DOCKER: "true"
       TZ: "${TZ:-America/Sao_Paulo}"
+      OBSERVER_URL: "http://observer:9000"
+      STORE_PEERS: "${STORE_PEERS:-store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - .:/app
 
 networks:
   default:
-    name: tp2-net
+    name: tp3-net

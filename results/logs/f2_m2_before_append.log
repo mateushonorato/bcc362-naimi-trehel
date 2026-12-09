@@ -1,0 +1,262 @@
+store3-1  | 2026-12-09T16:38:29.953638044Z [INIT] store3 carregou disco | term=0 | voted_for=None | log_len=0
+store3-1  | 2026-12-09T16:38:29.970233265Z [INIT] Store Raft store3 ouvindo na porta 7000 | peers=['store1', 'store2', 'store3'] | data_dir=/data/raft/store3
+store3-1  | 2026-12-09T16:38:30.807696809Z [ELECTION   ] store3 | term=1 role=CANDIDATE commit=0 app=0 R=0 | Iniciando eleição para term=1 (last_idx=0, last_term=0)
+store2-1  | 2026-12-09T16:38:30.353285815Z [INIT] store2 carregou disco | term=0 | voted_for=None | log_len=0
+store2-1  | 2026-12-09T16:38:30.370940132Z [INIT] Store Raft store2 ouvindo na porta 7000 | peers=['store1', 'store2', 'store3'] | data_dir=/data/raft/store2
+store2-1  | 2026-12-09T16:38:30.855493693Z [VOTE_GRANT ] store2 | term=1 role=FOLLOWER commit=0 app=0 R=0 | Votou em store3 para term=1
+store2-1  | 2026-12-09T16:38:33.677673924Z [ELECTION   ] store2 | term=2 role=CANDIDATE commit=7 app=7 R=6 | Iniciando eleição para term=2 (last_idx=7, last_term=1)
+store2-1  | 2026-12-09T16:38:33.684041408Z [LEADER     ] store2 | term=2 role=LEADER commit=7 app=7 R=6 | Eleito LÍDER no term=2 | noop_idx=8
+store2-1  | 2026-12-09T16:38:49.783846794Z [DEDUP_HIT  ] store2 | term=2 role=LEADER commit=15 app=15 R=13 | req=client4-002 já aplicado em R=9 (0 novo incremento)
+store2-1  | 2026-12-09T16:38:49.789976217Z [DEDUP_HIT  ] store2 | term=2 role=LEADER commit=15 app=15 R=13 | req=client2-003 já aplicado em R=10 (0 novo incremento)
+store2-1  | 2026-12-09T16:38:49.814716828Z [DEDUP_HIT  ] store2 | term=2 role=LEADER commit=15 app=15 R=13 | req=client1-002 já aplicado em R=11 (0 novo incremento)
+store2-1  | 2026-12-09T16:38:49.831578092Z [DEDUP_HIT  ] store2 | term=2 role=LEADER commit=15 app=15 R=13 | req=client5-004 já aplicado em R=13 (0 novo incremento)
+store1-1  | 2026-12-09T16:38:30.580299889Z [INIT] store1 carregou disco | term=0 | voted_for=None | log_len=0
+store2-1  | 2026-12-09T16:38:49.837987214Z [DEDUP_HIT  ] store2 | term=2 role=LEADER commit=15 app=15 R=13 | req=client3-002 já aplicado em R=12 (0 novo incremento)
+store1-1  | 2026-12-09T16:38:30.596814727Z [INIT] Store Raft store1 ouvindo na porta 7000 | peers=['store1', 'store2', 'store3'] | data_dir=/data/raft/store1
+store2-1  | 2026-12-09T16:38:52.105458200Z [STEP_DOWN  ] store2 | term=3 role=FOLLOWER commit=47 app=47 R=45 | Deixou liderança para term=3 leader=None
+store2-1  | 2026-12-09T16:38:52.179846648Z [ELECTION   ] store2 | term=4 role=CANDIDATE commit=47 app=47 R=45 | Iniciando eleição para term=4 (last_idx=47, last_term=2)
+store1-1  | 2026-12-09T16:38:30.855370129Z [VOTE_GRANT ] store1 | term=1 role=FOLLOWER commit=0 app=0 R=0 | Votou em store3 para term=1
+store1-1  | 2026-12-09T16:38:33.682753017Z [VOTE_GRANT ] store1 | term=2 role=FOLLOWER commit=7 app=7 R=6 | Votou em store2 para term=2
+store3-1  | 2026-12-09T16:38:30.857950999Z [LEADER     ] store3 | term=1 role=LEADER commit=0 app=0 R=0 | Eleito LÍDER no term=1 | noop_idx=1
+store2-1  | 2026-12-09T16:38:52.185910476Z [LEADER     ] store2 | term=4 role=LEADER commit=47 app=47 R=45 | Eleito LÍDER no term=4 | noop_idx=48
+node1-1   | 2026-12-09T16:38:30.692793416Z [INIT] node1 iniciado | father=None | token=True | sync=True | store_peers=['http://store1:7000', 'http://store2:7000', 'http://store3:7000']
+store1-1  | 2026-12-09T16:38:52.184438558Z [VOTE_GRANT ] store1 | term=4 role=FOLLOWER commit=46 app=46 R=44 | Votou em store2 para term=4
+node1-1   | 2026-12-09T16:38:32.520139935Z [REV_PATH ] node=node1 | req_from=node5 | father: None -> node5 | next=[]
+node1-1   | 2026-12-09T16:38:32.730320806Z [REV_PATH ] node=node1 | req_from=node2 | father: node5 -> node2 | next=[]
+node1-1   | 2026-12-09T16:38:32.890878884Z [REQUEST  ] node=node1 | req=client1-001 | token=False | fence=0 | father=node2 | next=[] 
+node1-1   | 2026-12-09T16:38:32.893142653Z [TOKEN_RECV] node=node1 | req=client1-001 | token=True | fence=2 | father=None | next=[] <- recebido de node2
+node1-1   | 2026-12-09T16:38:32.893279742Z [ACQUIRE  ] node=node1 | req=client1-001 | token=True | fence=3 | father=None | next=[] | wait_ms=2.35 | fence_issued=3
+node1-1   | 2026-12-09T16:38:32.893288339Z [ENTER    ] node=node1 | req=client1-001 | token=True | fence=3 | father=None | next=[] | fence_used=3
+node1-1   | 2026-12-09T16:38:32.896433427Z [REV_PATH ] node=node1 | req_from=node5 | father: None -> node5 | next=['node5']
+node1-1   | 2026-12-09T16:38:32.913881814Z [EXIT     ] node=node1 | req=client1-001 | token=True | fence=3 | father=node5 | next=['node5'] | store_status=COMMITTED r=3
+node1-1   | 2026-12-09T16:38:32.913903465Z [RELEASE  ] node=node1 | req=client1-001 | token=False | fence=3 | father=node5 | next=[] -> enviando token para node5
+node1-1   | 2026-12-09T16:38:32.913907623Z [COMMITTED] node=node1 | req=client1-001 | token=False | fence=3 | father=node5 | next=[] | R=3 term=1 idx=4
+node1-1   | 2026-12-09T16:38:33.022591391Z [REV_PATH ] node=node1 | req_from=node4 | father: node5 -> node4 | next=[]
+node1-1   | 2026-12-09T16:38:33.155587681Z [REV_PATH ] node=node1 | req_from=node3 | father: node4 -> node3 | next=[]
+node1-1   | 2026-12-09T16:38:33.368350272Z [REQUEST  ] node=node1 | req=client1-002 | token=False | fence=3 | father=node3 | next=[] 
+node1-1   | 2026-12-09T16:38:37.242948577Z [REV_PATH ] node=node1 | req_from=node3 | father: None -> node3 | next=['node3']
+node1-1   | 2026-12-09T16:38:40.450246467Z [REV_PATH ] node=node1 | req_from=node5 | father: node3 -> node5 | next=['node3']
+node1-1   | 2026-12-09T16:38:43.269827051Z [REV_PATH ] node=node1 | req_from=node4 | father: node5 -> node4 | next=['node3']
+node1-1   | 2026-12-09T16:38:46.519719030Z [TOKEN_RECV] node=node1 | req=client2-003 | token=True | fence=10 | father=node4 | next=['node3'] <- recebido de node2
+node1-1   | 2026-12-09T16:38:46.519818439Z [ACQUIRE  ] node=node1 | req=client1-002 | token=True | fence=11 | father=node4 | next=['node3'] | wait_ms=13151.42 | fence_issued=11
+node1-1   | 2026-12-09T16:38:46.519840190Z [ENTER    ] node=node1 | req=client1-002 | token=True | fence=11 | father=node4 | next=['node3'] | fence_used=11
+node1-1   | 2026-12-09T16:38:49.763150696Z [EXIT     ] node=node1 | req=client1-002 | token=True | fence=11 | father=node4 | next=['node3'] | store_status=COMMITTED r=11
+node1-1     | 2026-12-09T16:38:49.763170052Z [RELEASE  ] node=node1 | req=client1-002 | token=False | fence=11 | father=node4 | next=[] -> enviando token para node3
+node1-1     | 2026-12-09T16:38:49.763177737Z [COMMITTED] node=node1 | req=client1-002 | token=False | fence=11 | father=node4 | next=[] | R=11 term=2 idx=13
+observer-1  | 2026-12-09T16:38:30.059256816Z [OBSERVER] Iniciando na porta 9000...
+store3-1  | 2026-12-09T16:38:33.134406131Z [HOOK_ARMED ] store3 | term=1 role=LEADER commit=7 app=7 R=6 | after_receive_before_append={'mode': 'crash', 'pause_ms': 6000, 'replicate_to_n': 0, 'trigger_after': 1}
+store3-1    | 2026-12-09T16:38:33.160560833Z [HOOK_CRASH ] store3 | term=1 role=LEADER commit=7 app=7 R=6 | after_receive_before_append (req=client3-001) encerrando processo (os._exit(1))
+node1-1     | 2026-12-09T16:38:49.763433291Z [REQUEST  ] node=node1 | req=client1-002 | token=False | fence=11 | father=node4 | next=[] 
+store3-1    | 2026-12-09T16:38:50.724919600Z [INIT] store3 carregou disco | term=1 | voted_for=store3 | log_len=7
+store3-1    | 2026-12-09T16:38:50.727851915Z [INIT] Store Raft store3 ouvindo na porta 7000 | peers=['store1', 'store2', 'store3'] | data_dir=/data/raft/store3
+node1-1     | 2026-12-09T16:38:49.763633440Z ----------------------------------------
+node1-1     | 2026-12-09T16:38:49.763656283Z Exception occurred during processing of request from ('172.18.0.13', 55364)
+store3-1    | 2026-12-09T16:38:51.378756945Z [ELECTION   ] store3 | term=2 role=CANDIDATE commit=0 app=0 R=0 | Iniciando eleição para term=2 (last_idx=7, last_term=1)
+node1-1     | 2026-12-09T16:38:49.782660838Z [REV_PATH ] node=node1 | req_from=node5 | father: None -> node5 | next=['node5']
+store3-1    | 2026-12-09T16:38:52.102768023Z [ELECTION   ] store3 | term=3 role=CANDIDATE commit=0 app=0 R=0 | Iniciando eleição para term=3 (last_idx=7, last_term=1)
+node1-1     | 2026-12-09T16:38:49.791193974Z Traceback (most recent call last):
+store3-1    | 2026-12-09T16:38:52.184438438Z [VOTE_GRANT ] store3 | term=4 role=FOLLOWER commit=0 app=0 R=0 | Votou em store2 para term=4
+node1-1     | 2026-12-09T16:38:49.810983235Z [TOKEN_RECV] node=node1 | req=client2-003 | token=True | fence=15 | father=node5 | next=['node5'] <- recebido de node2
+observer-1  | 2026-12-09T16:38:32.524023703Z [OBSERVER] BEGIN | node=node5 | req=client5-001 | ativos=1
+node1-1     | 2026-12-09T16:38:49.811098172Z [ACQUIRE  ] node=node1 | req=client1-002 | token=True | fence=16 | father=node5 | next=['node5'] | wait_ms=47.65 | fence_issued=16
+node1-1     | 2026-12-09T16:38:49.811110776Z [ENTER    ] node=node1 | req=client1-002 | token=True | fence=16 | father=node5 | next=['node5'] | fence_used=16
+observer-1  | 2026-12-09T16:38:32.535522909Z [OBSERVER] END   | node=node5 | req=client5-001 | ativos=0
+observer-1  | 2026-12-09T16:38:32.734236345Z [OBSERVER] BEGIN | node=node2 | req=client2-001 | ativos=1
+observer-1  | 2026-12-09T16:38:32.743353167Z [OBSERVER] END   | node=node2 | req=client2-001 | ativos=0
+observer-1  | 2026-12-09T16:38:32.894390667Z [OBSERVER] BEGIN | node=node1 | req=client1-001 | ativos=1
+node1-1     | 2026-12-09T16:38:49.812757185Z   File "/usr/local/lib/python3.12/socketserver.py", line 697, in process_request_thread
+node1-1     | 2026-12-09T16:38:49.812791941Z     self.finish_request(request, client_address)
+node1-1     | 2026-12-09T16:38:49.812805186Z   File "/usr/local/lib/python3.12/socketserver.py", line 362, in finish_request
+observer-1  | 2026-12-09T16:38:32.913275806Z [OBSERVER] END   | node=node1 | req=client1-001 | ativos=0
+node1-1     | 2026-12-09T16:38:49.812809224Z     self.RequestHandlerClass(request, client_address, self)
+node1-1     | 2026-12-09T16:38:49.812812851Z   File "/usr/local/lib/python3.12/socketserver.py", line 766, in __init__
+node1-1     | 2026-12-09T16:38:49.812816548Z     self.handle()
+node1-1     | 2026-12-09T16:38:49.812820215Z   File "/usr/local/lib/python3.12/http/server.py", line 440, in handle
+observer-1  | 2026-12-09T16:38:32.915953649Z [OBSERVER] BEGIN | node=node5 | req=client5-002 | ativos=1
+node1-1     | 2026-12-09T16:38:49.812824102Z     self.handle_one_request()
+observer-1  | 2026-12-09T16:38:32.922345329Z [OBSERVER] END   | node=node5 | req=client5-002 | ativos=0
+node1-1     | 2026-12-09T16:38:49.812827949Z   File "/usr/local/lib/python3.12/http/server.py", line 428, in handle_one_request
+node1-1     | 2026-12-09T16:38:49.812831817Z     method()
+node1-1     | 2026-12-09T16:38:49.812835263Z   File "/app/node.py", line 646, in do_POST
+node1-1     | 2026-12-09T16:38:49.812839050Z     self._write_json(code, resp)
+node1-1     | 2026-12-09T16:38:49.812842807Z   File "/app/node.py", line 633, in _write_json
+node1-1     | 2026-12-09T16:38:49.812845913Z     self.wfile.write(body)
+observer-1  | 2026-12-09T16:38:33.025399742Z [OBSERVER] BEGIN | node=node4 | req=client4-001 | ativos=1
+observer-1  | 2026-12-09T16:38:33.032290978Z [OBSERVER] END   | node=node4 | req=client4-001 | ativos=0
+observer-1  | 2026-12-09T16:38:33.041583663Z [OBSERVER] BEGIN | node=node2 | req=client2-002 | ativos=1
+observer-1  | 2026-12-09T16:38:33.047377690Z [OBSERVER] END   | node=node2 | req=client2-002 | ativos=0
+observer-1  | 2026-12-09T16:38:33.159284425Z [OBSERVER] BEGIN | node=node3 | req=client3-001 | ativos=1
+observer-1  | 2026-12-09T16:38:36.741589709Z [OBSERVER] END   | node=node3 | req=client3-001 | ativos=0
+observer-1  | 2026-12-09T16:38:36.744119201Z [OBSERVER] BEGIN | node=node5 | req=client5-003 | ativos=1
+observer-1  | 2026-12-09T16:38:40.027303466Z [OBSERVER] END   | node=node5 | req=client5-003 | ativos=0
+observer-1  | 2026-12-09T16:38:40.029591551Z [OBSERVER] BEGIN | node=node4 | req=client4-002 | ativos=1
+node1-1     | 2026-12-09T16:38:49.812848879Z   File "/usr/local/lib/python3.12/socketserver.py", line 845, in write
+observer-1  | 2026-12-09T16:38:43.268072036Z [OBSERVER] END   | node=node4 | req=client4-002 | ativos=0
+observer-1  | 2026-12-09T16:38:43.270850269Z [OBSERVER] BEGIN | node=node2 | req=client2-003 | ativos=1
+observer-1  | 2026-12-09T16:38:46.518036182Z [OBSERVER] END   | node=node2 | req=client2-003 | ativos=0
+observer-1  | 2026-12-09T16:38:46.520719536Z [OBSERVER] BEGIN | node=node1 | req=client1-002 | ativos=1
+observer-1  | 2026-12-09T16:38:49.762594532Z [OBSERVER] END   | node=node1 | req=client1-002 | ativos=0
+node1-1     | 2026-12-09T16:38:49.812851915Z     self._sock.sendall(b)
+node1-1     | 2026-12-09T16:38:49.812854860Z BrokenPipeError: [Errno 32] Broken pipe
+node1-1     | 2026-12-09T16:38:49.812875029Z ----------------------------------------
+node1-1     | 2026-12-09T16:38:49.816241006Z [EXIT     ] node=node1 | req=client1-002 | token=True | fence=16 | father=node5 | next=['node5'] | store_status=COMMITTED r=11
+node1-1     | 2026-12-09T16:38:49.816260743Z [RELEASE  ] node=node1 | req=client1-002 | token=False | fence=16 | father=node5 | next=[] -> enviando token para node5
+node1-1     | 2026-12-09T16:38:49.816265702Z [COMMITTED] node=node1 | req=client1-002 | token=False | fence=16 | father=node5 | next=[] | R=11 term=2 idx=13
+node1-1     | 2026-12-09T16:38:50.152595230Z [REV_PATH ] node=node1 | req_from=node4 | father: node5 -> node4 | next=[]
+node1-1     | 2026-12-09T16:38:50.161380474Z [REQUEST  ] node=node1 | req=client1-003 | token=False | fence=16 | father=node4 | next=[] 
+node1-1     | 2026-12-09T16:38:50.164553465Z [TOKEN_RECV] node=node1 | req=client4-003 | token=True | fence=21 | father=None | next=[] <- recebido de node4
+node1-1     | 2026-12-09T16:38:50.164624169Z [ACQUIRE  ] node=node1 | req=client1-003 | token=True | fence=22 | father=None | next=[] | wait_ms=3.19 | fence_issued=22
+node1-1     | 2026-12-09T16:38:50.164638045Z [ENTER    ] node=node1 | req=client1-003 | token=True | fence=22 | father=None | next=[] | fence_used=22
+node1-1     | 2026-12-09T16:38:50.170931328Z [EXIT     ] node=node1 | req=client1-003 | token=True | fence=22 | father=None | next=[] | store_status=COMMITTED r=17
+node1-1     | 2026-12-09T16:38:50.170951696Z [RELEASE  ] node=node1 | req=client1-003 | token=True | fence=22 | father=None | next=[] -> mantendo token local
+node1-1     | 2026-12-09T16:38:50.170957337Z [COMMITTED] node=node1 | req=client1-003 | token=True | fence=22 | father=None | next=[] | R=17 term=2 idx=19
+observer-1  | 2026-12-09T16:38:49.765284738Z [OBSERVER] BEGIN | node=node3 | req=client3-002 | ativos=1
+observer-1  | 2026-12-09T16:38:49.770340196Z [OBSERVER] END   | node=node3 | req=client3-002 | ativos=0
+observer-1  | 2026-12-09T16:38:49.772910395Z [OBSERVER] BEGIN | node=node5 | req=client5-004 | ativos=1
+observer-1  | 2026-12-09T16:38:49.778833647Z [OBSERVER] END   | node=node5 | req=client5-004 | ativos=0
+observer-1  | 2026-12-09T16:38:49.782117979Z [OBSERVER] BEGIN | node=node4 | req=client4-002 | ativos=1
+observer-1  | 2026-12-09T16:38:49.785129144Z [OBSERVER] END   | node=node4 | req=client4-002 | ativos=0
+observer-1  | 2026-12-09T16:38:49.788317304Z [OBSERVER] BEGIN | node=node2 | req=client2-003 | ativos=1
+observer-1  | 2026-12-09T16:38:49.791281249Z [OBSERVER] END   | node=node2 | req=client2-003 | ativos=0
+observer-1  | 2026-12-09T16:38:49.813404682Z [OBSERVER] BEGIN | node=node1 | req=client1-002 | ativos=1
+observer-1  | 2026-12-09T16:38:49.815687697Z [OBSERVER] END   | node=node1 | req=client1-002 | ativos=0
+node1-1     | 2026-12-09T16:38:50.286000076Z [REV_PATH ] node=node1 | req_from=node2 | father: None -> node2 | next=[]
+observer-1  | 2026-12-09T16:38:49.830324677Z [OBSERVER] BEGIN | node=node5 | req=client5-004 | ativos=1
+observer-1  | 2026-12-09T16:38:49.832559000Z [OBSERVER] END   | node=node5 | req=client5-004 | ativos=0
+node1-1     | 2026-12-09T16:38:50.454912361Z [REQUEST  ] node=node1 | req=client1-004 | token=False | fence=22 | father=node2 | next=[] 
+observer-1  | 2026-12-09T16:38:49.836434182Z [OBSERVER] BEGIN | node=node3 | req=client3-002 | ativos=1
+observer-1  | 2026-12-09T16:38:49.838859707Z [OBSERVER] END   | node=node3 | req=client3-002 | ativos=0
+observer-1  | 2026-12-09T16:38:50.124973490Z [OBSERVER] BEGIN | node=node3 | req=client3-003 | ativos=1
+observer-1  | 2026-12-09T16:38:50.139870212Z [OBSERVER] END   | node=node3 | req=client3-003 | ativos=0
+observer-1  | 2026-12-09T16:38:50.150400091Z [OBSERVER] BEGIN | node=node5 | req=client5-005 | ativos=1
+node1-1     | 2026-12-09T16:38:50.460449951Z [TOKEN_RECV] node=node1 | req=client5-006 | token=True | fence=25 | father=None | next=[] <- recebido de node5
+node1-1     | 2026-12-09T16:38:50.460578886Z [ACQUIRE  ] node=node1 | req=client1-004 | token=True | fence=26 | father=None | next=[] | wait_ms=5.60 | fence_issued=26
+node1-1     | 2026-12-09T16:38:50.460590808Z [ENTER    ] node=node1 | req=client1-004 | token=True | fence=26 | father=None | next=[] | fence_used=26
+node1-1     | 2026-12-09T16:38:50.469604615Z [EXIT     ] node=node1 | req=client1-004 | token=True | fence=26 | father=None | next=[] | store_status=COMMITTED r=21
+node1-1     | 2026-12-09T16:38:50.469617540Z [RELEASE  ] node=node1 | req=client1-004 | token=True | fence=26 | father=None | next=[] -> mantendo token local
+node1-1     | 2026-12-09T16:38:50.469621247Z [COMMITTED] node=node1 | req=client1-004 | token=True | fence=26 | father=None | next=[] | R=21 term=2 idx=23
+node1-1     | 2026-12-09T16:38:50.522241786Z [REV_PATH ] node=node1 | req_from=node3 | father: None -> node3 | next=[]
+node1-1     | 2026-12-09T16:38:50.635961829Z [REV_PATH ] node=node1 | req_from=node2 | father: node3 -> node2 | next=[]
+observer-1  | 2026-12-09T16:38:50.155778591Z [OBSERVER] END   | node=node5 | req=client5-005 | ativos=0
+node1-1     | 2026-12-09T16:38:50.823470435Z [REV_PATH ] node=node1 | req_from=node5 | father: node2 -> node5 | next=[]
+observer-1  | 2026-12-09T16:38:50.158243020Z [OBSERVER] BEGIN | node=node4 | req=client4-003 | ativos=1
+node1-1     | 2026-12-09T16:38:50.915475088Z [REQUEST  ] node=node1 | req=client1-005 | token=False | fence=26 | father=node5 | next=[] 
+node1-1     | 2026-12-09T16:38:50.918166557Z [TOKEN_RECV] node=node1 | req=client1-005 | token=True | fence=31 | father=None | next=[] <- recebido de node2
+node1-1     | 2026-12-09T16:38:50.918226040Z [ACQUIRE  ] node=node1 | req=client1-005 | token=True | fence=32 | father=None | next=[] | wait_ms=2.73 | fence_issued=32
+node1-1     | 2026-12-09T16:38:50.918244765Z [ENTER    ] node=node1 | req=client1-005 | token=True | fence=32 | father=None | next=[] | fence_used=32
+node1-1     | 2026-12-09T16:38:50.924722627Z [EXIT     ] node=node1 | req=client1-005 | token=True | fence=32 | father=None | next=[] | store_status=COMMITTED r=27
+node1-1     | 2026-12-09T16:38:50.924739930Z [RELEASE  ] node=node1 | req=client1-005 | token=True | fence=32 | father=None | next=[] -> mantendo token local
+node1-1     | 2026-12-09T16:38:50.924751612Z [COMMITTED] node=node1 | req=client1-005 | token=True | fence=32 | father=None | next=[] | R=27 term=2 idx=29
+observer-1  | 2026-12-09T16:38:50.163178730Z [OBSERVER] END   | node=node4 | req=client4-003 | ativos=0
+node1-1     | 2026-12-09T16:38:50.947545826Z [REV_PATH ] node=node1 | req_from=node4 | father: None -> node4 | next=[]
+node1-1     | 2026-12-09T16:38:51.026113953Z [REV_PATH ] node=node1 | req_from=node3 | father: node4 -> node3 | next=[]
+node1-1     | 2026-12-09T16:38:51.253133682Z [REQUEST  ] node=node1 | req=client1-006 | token=False | fence=32 | father=node3 | next=[] 
+node1-1     | 2026-12-09T16:38:51.255795966Z [TOKEN_RECV] node=node1 | req=client1-006 | token=True | fence=36 | father=None | next=[] <- recebido de node2
+node1-1     | 2026-12-09T16:38:51.255853334Z [ACQUIRE  ] node=node1 | req=client1-006 | token=True | fence=37 | father=None | next=[] | wait_ms=2.71 | fence_issued=37
+node1-1     | 2026-12-09T16:38:51.255862231Z [ENTER    ] node=node1 | req=client1-006 | token=True | fence=37 | father=None | next=[] | fence_used=37
+node1-1     | 2026-12-09T16:38:51.272328036Z [EXIT     ] node=node1 | req=client1-006 | token=True | fence=37 | father=None | next=[] | store_status=COMMITTED r=32
+observer-1  | 2026-12-09T16:38:50.165469370Z [OBSERVER] BEGIN | node=node1 | req=client1-003 | ativos=1
+observer-1  | 2026-12-09T16:38:50.170378771Z [OBSERVER] END   | node=node1 | req=client1-003 | ativos=0
+observer-1  | 2026-12-09T16:38:50.287687132Z [OBSERVER] BEGIN | node=node2 | req=client2-004 | ativos=1
+observer-1  | 2026-12-09T16:38:50.302577482Z [OBSERVER] END   | node=node2 | req=client2-004 | ativos=0
+observer-1  | 2026-12-09T16:38:50.343967806Z [OBSERVER] BEGIN | node=node3 | req=client3-004 | ativos=1
+observer-1  | 2026-12-09T16:38:50.348829957Z [OBSERVER] END   | node=node3 | req=client3-004 | ativos=0
+observer-1  | 2026-12-09T16:38:50.450904688Z [OBSERVER] BEGIN | node=node5 | req=client5-006 | ativos=1
+observer-1  | 2026-12-09T16:38:50.458363058Z [OBSERVER] END   | node=node5 | req=client5-006 | ativos=0
+observer-1  | 2026-12-09T16:38:50.461623835Z [OBSERVER] BEGIN | node=node1 | req=client1-004 | ativos=1
+observer-1  | 2026-12-09T16:38:50.469038753Z [OBSERVER] END   | node=node1 | req=client1-004 | ativos=0
+observer-1  | 2026-12-09T16:38:50.524009676Z [OBSERVER] BEGIN | node=node3 | req=client3-005 | ativos=1
+observer-1  | 2026-12-09T16:38:50.529723811Z [OBSERVER] END   | node=node3 | req=client3-005 | ativos=0
+observer-1  | 2026-12-09T16:38:50.638672575Z [OBSERVER] BEGIN | node=node2 | req=client2-005 | ativos=1
+node1-1     | 2026-12-09T16:38:51.272339588Z [RELEASE  ] node=node1 | req=client1-006 | token=True | fence=37 | father=None | next=[] -> mantendo token local
+observer-1  | 2026-12-09T16:38:50.643994126Z [OBSERVER] END   | node=node2 | req=client2-005 | ativos=0
+observer-1  | 2026-12-09T16:38:50.665862746Z [OBSERVER] BEGIN | node=node4 | req=client4-004 | ativos=1
+node1-1     | 2026-12-09T16:38:51.272344537Z [COMMITTED] node=node1 | req=client1-006 | token=True | fence=37 | father=None | next=[] | R=32 term=2 idx=34
+observer-1  | 2026-12-09T16:38:50.671023514Z [OBSERVER] END   | node=node4 | req=client4-004 | ativos=0
+node1-1     | 2026-12-09T16:38:51.334907873Z [REV_PATH ] node=node1 | req_from=node2 | father: None -> node2 | next=[]
+observer-1  | 2026-12-09T16:38:50.826927384Z [OBSERVER] BEGIN | node=node5 | req=client5-007 | ativos=1
+observer-1  | 2026-12-09T16:38:50.832137755Z [OBSERVER] END   | node=node5 | req=client5-007 | ativos=0
+observer-1  | 2026-12-09T16:38:50.855101530Z [OBSERVER] BEGIN | node=node2 | req=client2-006 | ativos=1
+observer-1  | 2026-12-09T16:38:50.860059663Z [OBSERVER] END   | node=node2 | req=client2-006 | ativos=0
+observer-1  | 2026-12-09T16:38:50.918997160Z [OBSERVER] BEGIN | node=node1 | req=client1-005 | ativos=1
+observer-1  | 2026-12-09T16:38:50.924169890Z [OBSERVER] END   | node=node1 | req=client1-005 | ativos=0
+observer-1  | 2026-12-09T16:38:50.949162529Z [OBSERVER] BEGIN | node=node4 | req=client4-005 | ativos=1
+observer-1  | 2026-12-09T16:38:50.954217105Z [OBSERVER] END   | node=node4 | req=client4-005 | ativos=0
+observer-1  | 2026-12-09T16:38:51.028464637Z [OBSERVER] BEGIN | node=node3 | req=client3-006 | ativos=1
+observer-1  | 2026-12-09T16:38:51.033439311Z [OBSERVER] END   | node=node3 | req=client3-006 | ativos=0
+observer-1  | 2026-12-09T16:38:51.077351743Z [OBSERVER] BEGIN | node=node5 | req=client5-008 | ativos=1
+observer-1  | 2026-12-09T16:38:51.082696529Z [OBSERVER] END   | node=node5 | req=client5-008 | ativos=0
+observer-1  | 2026-12-09T16:38:51.129375432Z [OBSERVER] BEGIN | node=node2 | req=client2-007 | ativos=1
+observer-1  | 2026-12-09T16:38:51.134423756Z [OBSERVER] END   | node=node2 | req=client2-007 | ativos=0
+observer-1  | 2026-12-09T16:38:51.256628773Z [OBSERVER] BEGIN | node=node1 | req=client1-006 | ativos=1
+observer-1  | 2026-12-09T16:38:51.271694355Z [OBSERVER] END   | node=node1 | req=client1-006 | ativos=0
+observer-1  | 2026-12-09T16:38:51.336519747Z [OBSERVER] BEGIN | node=node2 | req=client2-008 | ativos=1
+observer-1  | 2026-12-09T16:38:51.341548644Z [OBSERVER] END   | node=node2 | req=client2-008 | ativos=0
+observer-1  | 2026-12-09T16:38:51.397681408Z [OBSERVER] BEGIN | node=node3 | req=client3-007 | ativos=1
+observer-1  | 2026-12-09T16:38:51.402827527Z [OBSERVER] END   | node=node3 | req=client3-007 | ativos=0
+observer-1  | 2026-12-09T16:38:51.422533209Z [OBSERVER] BEGIN | node=node5 | req=client5-009 | ativos=1
+observer-1  | 2026-12-09T16:38:51.427525978Z [OBSERVER] END   | node=node5 | req=client5-009 | ativos=0
+observer-1  | 2026-12-09T16:38:51.429886350Z [OBSERVER] BEGIN | node=node4 | req=client4-006 | ativos=1
+observer-1  | 2026-12-09T16:38:51.443915718Z [OBSERVER] END   | node=node4 | req=client4-006 | ativos=0
+observer-1  | 2026-12-09T16:38:51.613889403Z [OBSERVER] BEGIN | node=node1 | req=client1-007 | ativos=1
+observer-1  | 2026-12-09T16:38:51.629817980Z [OBSERVER] END   | node=node1 | req=client1-007 | ativos=0
+observer-1  | 2026-12-09T16:38:51.632230641Z [OBSERVER] BEGIN | node=node5 | req=client5-010 | ativos=1
+observer-1  | 2026-12-09T16:38:51.637340582Z [OBSERVER] END   | node=node5 | req=client5-010 | ativos=0
+observer-1  | 2026-12-09T16:38:51.721287319Z [OBSERVER] BEGIN | node=node4 | req=client4-007 | ativos=1
+observer-1  | 2026-12-09T16:38:51.726703860Z [OBSERVER] END   | node=node4 | req=client4-007 | ativos=0
+observer-1  | 2026-12-09T16:38:51.758969688Z [OBSERVER] BEGIN | node=node2 | req=client2-009 | ativos=1
+observer-1  | 2026-12-09T16:38:51.764993781Z [OBSERVER] END   | node=node2 | req=client2-009 | ativos=0
+observer-1  | 2026-12-09T16:38:51.817790384Z [OBSERVER] BEGIN | node=node3 | req=client3-008 | ativos=1
+observer-1  | 2026-12-09T16:38:51.823169204Z [OBSERVER] END   | node=node3 | req=client3-008 | ativos=0
+observer-1  | 2026-12-09T16:38:51.982835001Z [OBSERVER] BEGIN | node=node1 | req=client1-008 | ativos=1
+observer-1  | 2026-12-09T16:38:51.998219717Z [OBSERVER] END   | node=node1 | req=client1-008 | ativos=0
+observer-1  | 2026-12-09T16:38:52.029109848Z [OBSERVER] BEGIN | node=node2 | req=client2-010 | ativos=1
+node1-1     | 2026-12-09T16:38:51.395053168Z [REV_PATH ] node=node1 | req_from=node3 | father: node2 -> node3 | next=[]
+node1-1     | 2026-12-09T16:38:51.609643760Z [REQUEST  ] node=node1 | req=client1-007 | token=False | fence=37 | father=node3 | next=[] 
+observer-1  | 2026-12-09T16:38:52.033941852Z [OBSERVER] END   | node=node2 | req=client2-010 | ativos=0
+node1-1     | 2026-12-09T16:38:51.612885932Z [TOKEN_RECV] node=node1 | req=client1-007 | token=True | fence=41 | father=None | next=[] <- recebido de node4
+observer-1  | 2026-12-09T16:38:52.038202825Z [OBSERVER] BEGIN | node=node4 | req=client4-008 | ativos=1
+observer-1  | 2026-12-09T16:38:52.044198824Z [OBSERVER] END   | node=node4 | req=client4-008 | ativos=0
+observer-1  | 2026-12-09T16:38:52.046790594Z [OBSERVER] BEGIN | node=node3 | req=client3-009 | ativos=1
+observer-1  | 2026-12-09T16:38:52.052204130Z [OBSERVER] END   | node=node3 | req=client3-009 | ativos=0
+observer-1  | 2026-12-09T16:38:52.311315175Z [OBSERVER] BEGIN | node=node3 | req=client3-010 | ativos=1
+observer-1  | 2026-12-09T16:38:52.327105209Z [OBSERVER] END   | node=node3 | req=client3-010 | ativos=0
+observer-1  | 2026-12-09T16:38:52.347172426Z [OBSERVER] BEGIN | node=node4 | req=client4-009 | ativos=1
+observer-1  | 2026-12-09T16:38:52.353210636Z [OBSERVER] END   | node=node4 | req=client4-009 | ativos=0
+observer-1  | 2026-12-09T16:38:52.447796669Z [OBSERVER] BEGIN | node=node1 | req=client1-009 | ativos=1
+observer-1  | 2026-12-09T16:38:52.460942083Z [OBSERVER] END   | node=node1 | req=client1-009 | ativos=0
+observer-1  | 2026-12-09T16:38:52.599645596Z [OBSERVER] BEGIN | node=node4 | req=client4-010 | ativos=1
+observer-1  | 2026-12-09T16:38:52.612979337Z [OBSERVER] END   | node=node4 | req=client4-010 | ativos=0
+observer-1  | 2026-12-09T16:38:52.813246562Z [OBSERVER] BEGIN | node=node1 | req=client1-010 | ativos=1
+observer-1  | 2026-12-09T16:38:52.818571310Z [OBSERVER] END   | node=node1 | req=client1-010 | ativos=0
+node1-1     | 2026-12-09T16:38:51.612974079Z [ACQUIRE  ] node=node1 | req=client1-007 | token=True | fence=42 | father=None | next=[] | wait_ms=3.30 | fence_issued=42
+node1-1     | 2026-12-09T16:38:51.612983247Z [ENTER    ] node=node1 | req=client1-007 | token=True | fence=42 | father=None | next=[] | fence_used=42
+node1-1     | 2026-12-09T16:38:51.615091441Z [REV_PATH ] node=node1 | req_from=node5 | father: None -> node5 | next=['node5']
+node1-1     | 2026-12-09T16:38:51.630349637Z [EXIT     ] node=node1 | req=client1-007 | token=True | fence=42 | father=node5 | next=['node5'] | store_status=COMMITTED r=37
+node1-1     | 2026-12-09T16:38:51.630364866Z [RELEASE  ] node=node1 | req=client1-007 | token=False | fence=42 | father=node5 | next=[] -> enviando token para node5
+node1-1     | 2026-12-09T16:38:51.630382359Z [COMMITTED] node=node1 | req=client1-007 | token=False | fence=42 | father=node5 | next=[] | R=37 term=2 idx=39
+node1-1     | 2026-12-09T16:38:51.717752272Z [REV_PATH ] node=node1 | req_from=node4 | father: node5 -> node4 | next=[]
+node1-1     | 2026-12-09T16:38:51.814399370Z [REV_PATH ] node=node1 | req_from=node3 | father: node4 -> node3 | next=[]
+node1-1     | 2026-12-09T16:38:51.980248591Z [REQUEST  ] node=node1 | req=client1-008 | token=False | fence=42 | father=node3 | next=[] 
+node1-1     | 2026-12-09T16:38:51.981946367Z [TOKEN_RECV] node=node1 | req=client1-008 | token=True | fence=46 | father=None | next=[] <- recebido de node3
+node1-1     | 2026-12-09T16:38:51.982060894Z [ACQUIRE  ] node=node1 | req=client1-008 | token=True | fence=47 | father=None | next=[] | wait_ms=1.77 | fence_issued=47
+node1-1     | 2026-12-09T16:38:51.982088547Z [ENTER    ] node=node1 | req=client1-008 | token=True | fence=47 | father=None | next=[] | fence_used=47
+node1-1     | 2026-12-09T16:38:51.998717921Z [EXIT     ] node=node1 | req=client1-008 | token=True | fence=47 | father=None | next=[] | store_status=COMMITTED r=42
+node1-1     | 2026-12-09T16:38:51.998735113Z [RELEASE  ] node=node1 | req=client1-008 | token=True | fence=47 | father=None | next=[] -> mantendo token local
+node1-1     | 2026-12-09T16:38:51.998738841Z [COMMITTED] node=node1 | req=client1-008 | token=True | fence=47 | father=None | next=[] | R=42 term=2 idx=44
+node1-1     | 2026-12-09T16:38:52.027398797Z [REV_PATH ] node=node1 | req_from=node2 | father: None -> node2 | next=[]
+node1-1     | 2026-12-09T16:38:52.444057585Z [REQUEST  ] node=node1 | req=client1-009 | token=False | fence=47 | father=node2 | next=[] 
+node1-1     | 2026-12-09T16:38:52.446965033Z [TOKEN_RECV] node=node1 | req=client1-009 | token=True | fence=52 | father=None | next=[] <- recebido de node4
+node1-1     | 2026-12-09T16:38:52.447059091Z [ACQUIRE  ] node=node1 | req=client1-009 | token=True | fence=53 | father=None | next=[] | wait_ms=2.93 | fence_issued=53
+node1-1     | 2026-12-09T16:38:52.447068018Z [ENTER    ] node=node1 | req=client1-009 | token=True | fence=53 | father=None | next=[] | fence_used=53
+node1-1     | 2026-12-09T16:38:52.461723603Z [EXIT     ] node=node1 | req=client1-009 | token=True | fence=53 | father=None | next=[] | store_status=COMMITTED r=48
+node1-1     | 2026-12-09T16:38:52.461741167Z [RELEASE  ] node=node1 | req=client1-009 | token=True | fence=53 | father=None | next=[] -> mantendo token local
+node1-1     | 2026-12-09T16:38:52.461747308Z [COMMITTED] node=node1 | req=client1-009 | token=True | fence=53 | father=None | next=[] | R=48 term=4 idx=51
+node1-1     | 2026-12-09T16:38:52.597966335Z [REV_PATH ] node=node1 | req_from=node4 | father: None -> node4 | next=[]
+node1-1     | 2026-12-09T16:38:52.810527831Z [REQUEST  ] node=node1 | req=client1-010 | token=False | fence=53 | father=node4 | next=[] 
+node1-1     | 2026-12-09T16:38:52.812301371Z [TOKEN_RECV] node=node1 | req=client1-010 | token=True | fence=54 | father=None | next=[] <- recebido de node4
+node1-1     | 2026-12-09T16:38:52.812396001Z [ACQUIRE  ] node=node1 | req=client1-010 | token=True | fence=55 | father=None | next=[] | wait_ms=1.84 | fence_issued=55
+node1-1     | 2026-12-09T16:38:52.812404867Z [ENTER    ] node=node1 | req=client1-010 | token=True | fence=55 | father=None | next=[] | fence_used=55
+node1-1     | 2026-12-09T16:38:52.819143714Z [EXIT     ] node=node1 | req=client1-010 | token=True | fence=55 | father=None | next=[] | store_status=COMMITTED r=50
+node1-1     | 2026-12-09T16:38:52.819164844Z [RELEASE  ] node=node1 | req=client1-010 | token=True | fence=55 | father=None | next=[] -> mantendo token local
+node1-1     | 2026-12-09T16:38:52.819173501Z [COMMITTED] node=node1 | req=client1-010 | token=True | fence=55 | father=None | next=[] | R=50 term=4 idx=53

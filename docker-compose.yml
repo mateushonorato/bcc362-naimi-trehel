@@ -1,156 +1,254 @@
 services:
   observer:
     build: .
-    image: sd2-app:latest
+    image: sd2-tp3:latest
     command: ["python", "observer.py"]
     ports:
       - "9000:9000"
 
+  store1:
+    build: .
+    image: sd2-tp3:latest
+    command: ["python", "store.py"]
+    restart: "no"
+    environment:
+      STORE_ID: "store1"
+      PORT: "7000"
+      DATA_DIR: "/data/raft"
+      STORE_PEERS: "${STORE_PEERS_MAP:-store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000}"
+      HEARTBEAT_INTERVAL_MS: "${HEARTBEAT_INTERVAL_MS:-120}"
+      ELECTION_TIMEOUT_MIN_MS: "${ELECTION_TIMEOUT_MIN_MS:-450}"
+      ELECTION_TIMEOUT_MAX_MS: "${ELECTION_TIMEOUT_MAX_MS:-900}"
+      RPC_TIMEOUT_MS: "${RPC_TIMEOUT_MS:-300}"
+      STORE_COMMIT_TIMEOUT_S: "${STORE_COMMIT_TIMEOUT_S:-4.0}"
+      DASHBOARD_URL: "http://dashboard:8080"
+    volumes:
+      - store1_data:/data/raft
+    ports:
+      - "7001:7000"
+
+  store2:
+    build: .
+    image: sd2-tp3:latest
+    command: ["python", "store.py"]
+    restart: "no"
+    environment:
+      STORE_ID: "store2"
+      PORT: "7000"
+      DATA_DIR: "/data/raft"
+      STORE_PEERS: "${STORE_PEERS_MAP:-store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000}"
+      HEARTBEAT_INTERVAL_MS: "${HEARTBEAT_INTERVAL_MS:-120}"
+      ELECTION_TIMEOUT_MIN_MS: "${ELECTION_TIMEOUT_MIN_MS:-450}"
+      ELECTION_TIMEOUT_MAX_MS: "${ELECTION_TIMEOUT_MAX_MS:-900}"
+      RPC_TIMEOUT_MS: "${RPC_TIMEOUT_MS:-300}"
+      STORE_COMMIT_TIMEOUT_S: "${STORE_COMMIT_TIMEOUT_S:-4.0}"
+      DASHBOARD_URL: "http://dashboard:8080"
+    volumes:
+      - store2_data:/data/raft
+    ports:
+      - "7002:7000"
+
+  store3:
+    build: .
+    image: sd2-tp3:latest
+    command: ["python", "store.py"]
+    restart: "no"
+    environment:
+      STORE_ID: "store3"
+      PORT: "7000"
+      DATA_DIR: "/data/raft"
+      STORE_PEERS: "${STORE_PEERS_MAP:-store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000}"
+      HEARTBEAT_INTERVAL_MS: "${HEARTBEAT_INTERVAL_MS:-120}"
+      ELECTION_TIMEOUT_MIN_MS: "${ELECTION_TIMEOUT_MIN_MS:-450}"
+      ELECTION_TIMEOUT_MAX_MS: "${ELECTION_TIMEOUT_MAX_MS:-900}"
+      RPC_TIMEOUT_MS: "${RPC_TIMEOUT_MS:-300}"
+      STORE_COMMIT_TIMEOUT_S: "${STORE_COMMIT_TIMEOUT_S:-4.0}"
+      DASHBOARD_URL: "http://dashboard:8080"
+    volumes:
+      - store3_data:/data/raft
+    ports:
+      - "7003:7000"
+
   node1:
     build: .
-    image: sd2-app:latest
+    image: sd2-tp3:latest
     command: ["python", "node.py"]
     environment:
       NODE_ID: "node1"
       INITIAL_FATHER: ""
       HAS_TOKEN: "true"
       SYNC_ENABLED: "${SYNC_ENABLED:-true}"
+      SIMULATE_CS_SLEEP: "${SIMULATE_CS_SLEEP:-false}"
       CS_MIN_SLEEP: "${CS_MIN_SLEEP:-0.2}"
       CS_MAX_SLEEP: "${CS_MAX_SLEEP:-1.0}"
+      STORE_PEERS: "${STORE_PEERS:-http://store1:7000,http://store2:7000,http://store3:7000}"
+      STORE_PREFERRED_URL: "http://store1:7000"
+      STORE_WRITE_TIMEOUT: "${STORE_WRITE_TIMEOUT:-4.5}"
     ports:
       - "8001:8000"
-    depends_on: [observer]
+    depends_on: [observer, store1, store2, store3]
 
   node2:
     build: .
-    image: sd2-app:latest
+    image: sd2-tp3:latest
     command: ["python", "node.py"]
     environment:
       NODE_ID: "node2"
       INITIAL_FATHER: "node1"
       HAS_TOKEN: "false"
       SYNC_ENABLED: "${SYNC_ENABLED:-true}"
+      SIMULATE_CS_SLEEP: "${SIMULATE_CS_SLEEP:-false}"
       CS_MIN_SLEEP: "${CS_MIN_SLEEP:-0.2}"
       CS_MAX_SLEEP: "${CS_MAX_SLEEP:-1.0}"
+      STORE_PEERS: "${STORE_PEERS:-http://store1:7000,http://store2:7000,http://store3:7000}"
+      STORE_PREFERRED_URL: "http://store2:7000"
+      STORE_WRITE_TIMEOUT: "${STORE_WRITE_TIMEOUT:-4.5}"
     ports:
       - "8002:8000"
-    depends_on: [observer, node1]
+    depends_on: [observer, node1, store1, store2, store3]
 
   node3:
     build: .
-    image: sd2-app:latest
+    image: sd2-tp3:latest
     command: ["python", "node.py"]
     environment:
       NODE_ID: "node3"
       INITIAL_FATHER: "node1"
       HAS_TOKEN: "false"
       SYNC_ENABLED: "${SYNC_ENABLED:-true}"
+      SIMULATE_CS_SLEEP: "${SIMULATE_CS_SLEEP:-false}"
       CS_MIN_SLEEP: "${CS_MIN_SLEEP:-0.2}"
       CS_MAX_SLEEP: "${CS_MAX_SLEEP:-1.0}"
+      STORE_PEERS: "${STORE_PEERS:-http://store1:7000,http://store2:7000,http://store3:7000}"
+      STORE_PREFERRED_URL: "http://store3:7000"
+      STORE_WRITE_TIMEOUT: "${STORE_WRITE_TIMEOUT:-4.5}"
     ports:
       - "8003:8000"
-    depends_on: [observer, node1]
+    depends_on: [observer, node1, store1, store2, store3]
 
   node4:
     build: .
-    image: sd2-app:latest
+    image: sd2-tp3:latest
     command: ["python", "node.py"]
     environment:
       NODE_ID: "node4"
       INITIAL_FATHER: "node1"
       HAS_TOKEN: "false"
       SYNC_ENABLED: "${SYNC_ENABLED:-true}"
+      SIMULATE_CS_SLEEP: "${SIMULATE_CS_SLEEP:-false}"
       CS_MIN_SLEEP: "${CS_MIN_SLEEP:-0.2}"
       CS_MAX_SLEEP: "${CS_MAX_SLEEP:-1.0}"
+      STORE_PEERS: "${STORE_PEERS:-http://store1:7000,http://store2:7000,http://store3:7000}"
+      STORE_PREFERRED_URL: "http://store1:7000"
+      STORE_WRITE_TIMEOUT: "${STORE_WRITE_TIMEOUT:-4.5}"
     ports:
       - "8004:8000"
-    depends_on: [observer, node1]
+    depends_on: [observer, node1, store1, store2, store3]
 
   node5:
     build: .
-    image: sd2-app:latest
+    image: sd2-tp3:latest
     command: ["python", "node.py"]
     environment:
       NODE_ID: "node5"
       INITIAL_FATHER: "node1"
       HAS_TOKEN: "false"
       SYNC_ENABLED: "${SYNC_ENABLED:-true}"
+      SIMULATE_CS_SLEEP: "${SIMULATE_CS_SLEEP:-false}"
       CS_MIN_SLEEP: "${CS_MIN_SLEEP:-0.2}"
       CS_MAX_SLEEP: "${CS_MAX_SLEEP:-1.0}"
+      STORE_PEERS: "${STORE_PEERS:-http://store1:7000,http://store2:7000,http://store3:7000}"
+      STORE_PREFERRED_URL: "http://store2:7000"
+      STORE_WRITE_TIMEOUT: "${STORE_WRITE_TIMEOUT:-4.5}"
     ports:
       - "8005:8000"
-    depends_on: [observer, node1]
+    depends_on: [observer, node1, store1, store2, store3]
 
   client1:
     build: .
-    image: sd2-app:latest
+    image: sd2-tp3:latest
     command: ["python", "client.py"]
     environment:
       CLIENT_ID: "client1"
       TARGET_URL: "http://node1:8000"
+      OBSERVER_URL: "http://observer:9000"
       NUM_REQUESTS: "${NUM_REQUESTS:-10}"
       CLIENT_MIN_SLEEP: "${CLIENT_MIN_SLEEP:-1.0}"
       CLIENT_MAX_SLEEP: "${CLIENT_MAX_SLEEP:-5.0}"
       RANDOM_SEED: "${RANDOM_SEED:-42}"
-      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-300.0}"
+      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-8.0}"
+      CLIENT_MAX_RETRIES: "${CLIENT_MAX_RETRIES:-12}"
     depends_on: [node1, node2, node3, node4, node5]
 
   client2:
     build: .
-    image: sd2-app:latest
+    image: sd2-tp3:latest
     command: ["python", "client.py"]
     environment:
       CLIENT_ID: "client2"
       TARGET_URL: "http://node2:8000"
+      OBSERVER_URL: "http://observer:9000"
       NUM_REQUESTS: "${NUM_REQUESTS:-10}"
       CLIENT_MIN_SLEEP: "${CLIENT_MIN_SLEEP:-1.0}"
       CLIENT_MAX_SLEEP: "${CLIENT_MAX_SLEEP:-5.0}"
       RANDOM_SEED: "${RANDOM_SEED:-42}"
-      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-300.0}"
+      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-8.0}"
+      CLIENT_MAX_RETRIES: "${CLIENT_MAX_RETRIES:-12}"
     depends_on: [node1, node2, node3, node4, node5]
 
   client3:
     build: .
-    image: sd2-app:latest
+    image: sd2-tp3:latest
     command: ["python", "client.py"]
     environment:
       CLIENT_ID: "client3"
       TARGET_URL: "http://node3:8000"
+      OBSERVER_URL: "http://observer:9000"
       NUM_REQUESTS: "${NUM_REQUESTS:-10}"
       CLIENT_MIN_SLEEP: "${CLIENT_MIN_SLEEP:-1.0}"
       CLIENT_MAX_SLEEP: "${CLIENT_MAX_SLEEP:-5.0}"
       RANDOM_SEED: "${RANDOM_SEED:-42}"
-      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-300.0}"
+      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-8.0}"
+      CLIENT_MAX_RETRIES: "${CLIENT_MAX_RETRIES:-12}"
     depends_on: [node1, node2, node3, node4, node5]
 
   client4:
     build: .
-    image: sd2-app:latest
+    image: sd2-tp3:latest
     command: ["python", "client.py"]
     environment:
       CLIENT_ID: "client4"
       TARGET_URL: "http://node4:8000"
+      OBSERVER_URL: "http://observer:9000"
       NUM_REQUESTS: "${NUM_REQUESTS:-10}"
       CLIENT_MIN_SLEEP: "${CLIENT_MIN_SLEEP:-1.0}"
       CLIENT_MAX_SLEEP: "${CLIENT_MAX_SLEEP:-5.0}"
       RANDOM_SEED: "${RANDOM_SEED:-42}"
-      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-300.0}"
+      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-8.0}"
+      CLIENT_MAX_RETRIES: "${CLIENT_MAX_RETRIES:-12}"
     depends_on: [node1, node2, node3, node4, node5]
 
   client5:
     build: .
-    image: sd2-app:latest
+    image: sd2-tp3:latest
     command: ["python", "client.py"]
     environment:
       CLIENT_ID: "client5"
       TARGET_URL: "http://node5:8000"
+      OBSERVER_URL: "http://observer:9000"
       NUM_REQUESTS: "${NUM_REQUESTS:-10}"
       CLIENT_MIN_SLEEP: "${CLIENT_MIN_SLEEP:-1.0}"
       CLIENT_MAX_SLEEP: "${CLIENT_MAX_SLEEP:-5.0}"
       RANDOM_SEED: "${RANDOM_SEED:-42}"
-      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-300.0}"
+      CLIENT_TIMEOUT: "${CLIENT_TIMEOUT:-8.0}"
+      CLIENT_MAX_RETRIES: "${CLIENT_MAX_RETRIES:-12}"
     depends_on: [node1, node2, node3, node4, node5]
+
+volumes:
+  store1_data:
+  store2_data:
+  store3_data:
 
 networks:
   default:
-    name: tp2-net
+    name: tp3-net

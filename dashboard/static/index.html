@@ -3,10 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Cluster Sync — Painel de Controle Naimi–Tréhel</title>
+    <title>Cluster Sync & Cluster Store (Raft TP3) — Painel de Controle</title>
     <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="/static/style.css?v=20261111_09">
+    <link rel="stylesheet" href="/static/style.css?v=20261209_tp3">
     <style>
         .topology-legend {
             display: flex;
@@ -114,10 +114,10 @@
 <body>
     <header>
         <div class="header-title">
-            <h1>🛡️ Cluster Sync — Algoritmo de Naimi–Tréhel (1996)</h1>
+            <h1>🛡️ Cluster Sync (Naimi–Tréhel) + Cluster Store (Raft — TP3)</h1>
             <div id="status-bar">
                 Status: <span id="global-status" class="status-disconnected">Conectando...</span>
-                &nbsp;|&nbsp; Topologia: <b>Árvore Lógica Dinâmica (father) + Fila FIFO Distribuída (next)</b>
+                &nbsp;|&nbsp; Sync: <b>Naimi–Tréhel</b> &nbsp;|&nbsp; Store: <b>Raft (3+ Réplicas, WAL + Dedup + Fencing)</b>
             </div>
         </div>
 
@@ -204,6 +204,34 @@
         </div>
     </div>
 
+    <!-- CONTROLE DE FALHAS F2 & TESTES TP3 (CLUSTER STORE RAFT) -->
+    <div class="test-controls-bar fault-controls-bar" id="fault-controls-bar">
+        <div class="test-controls-title" style="color: #fb923c;">🔥 Falhas F2 &amp; Verificação (Raft):</div>
+
+        <button class="btn-danger" onclick="crashLeader()">👑💀 Derrubar Líder</button>
+
+        <div class="manual-nodes-group" id="store-fault-buttons">
+            <button class="btn-node-step" id="btn-store-toggle-store1" onclick="toggleStoreCrashRecover('store1')">💀 Crash store1</button>
+            <button class="btn-node-step" id="btn-store-toggle-store2" onclick="toggleStoreCrashRecover('store2')">💀 Crash store2</button>
+            <button class="btn-node-step" id="btn-store-toggle-store3" onclick="toggleStoreCrashRecover('store3')">💀 Crash store3</button>
+        </div>
+
+        <div class="test-select-group">
+            <select id="hook-preset-select" title="Selecionar Hook controlado da Família F2">
+                <option value="m2b_crash">M2b: Crash pós-commit / pré-ACK (Dedup)</option>
+                <option value="m2a_crash">M2a: Crash pré-WAL (Pedido perdido)</option>
+                <option value="m3a_conflict">M3a: Crash pós-WAL rep=0 (Conflito Log)</option>
+                <option value="m3b_partial">M3b: Crash rep=1 (Eleição + NOOP)</option>
+                <option value="m2b_pause">M2b: Pausa 5s pré-ACK (Timeout cliente)</option>
+            </select>
+            <button class="btn-warning" onclick="armSelectedHook()">🪝 Armar Hook</button>
+            <button class="btn-secondary" onclick="clearAllHooks()" title="Limpar hooks armados">🧹 Limpar</button>
+        </div>
+
+        <button class="btn-info" onclick="testFencingF1()">🛡️ Testar Fencing F1</button>
+        <button class="btn-success" onclick="runVerifierNow()">✅ Verificar 4 Classes</button>
+    </div>
+
     <!-- BANNER DE ALERTA DE VIOLAÇÃO DE EXCLUSÃO MÚTUA (PROVA DE INSTRUMENTAÇÃO) -->
     <div id="violation-banner" class="violation-alert" style="display: none;">
         <span>🚨 <b>Violação de Exclusão Mútua Detectada!</b> Múltiplos processos entraram simultaneamente na Seção Crítica (Sincronização Desabilitada).</span>
@@ -283,6 +311,39 @@
         <section class="panel" id="heatmap-panel">
             <h2>🔥 Tempo de Espera Mediano por Nó (ms)</h2>
             <div id="heatmap-container"><p>Aguardando medições...</p></div>
+        </section>
+
+        <!-- PAINEL 8 (TP3): CLUSTER STORE RAFT & VERIFICADOR -->
+        <section class="panel" id="store-panel">
+            <h2>🗄️ Cluster Store Replicado (Raft — Trilha A4) &amp; Verificação de R</h2>
+
+            <div class="store-summary-bar">
+                <div class="store-kpi"><span>Líder Raft Atual</span><b id="store-leader-kpi">--</b></div>
+                <div class="store-kpi"><span>Termo Atual</span><b id="store-term-kpi">0</b></div>
+                <div class="store-kpi"><span>Recurso R (Contador)</span><b id="store-r-kpi">0</b></div>
+                <div class="store-kpi"><span>Convergência Réplicas</span><b id="store-conv-kpi">--</b></div>
+                <div class="store-kpi"><span>Dedup Hits (Idemp.)</span><b id="store-dedup-kpi">0</b></div>
+                <div class="store-kpi"><span>Fencing Max / Rej.</span><b id="store-fence-kpi">0 / 0</b></div>
+            </div>
+
+            <div class="store-cards-grid" id="store-cards-container">
+                <div class="store-card"><span style="color:#94a3b8;">Aguardando status das réplicas Raft...</span></div>
+            </div>
+
+            <div class="store-bottom-grid">
+                <div class="store-subbox">
+                    <h3>📜 Histórico Observável de R (Últimas Operações Aplicadas)</h3>
+                    <div id="store-history-container">
+                        <p style="color:#94a3b8;">Nenhuma operação aplicada em R ainda.</p>
+                    </div>
+                </div>
+                <div class="store-subbox">
+                    <h3>🔍 Verificador Oficial (4 Classes &amp; Integridade)</h3>
+                    <div id="verifier-report-container">
+                        <p style="color:#94a3b8;">Clique em "✅ Verificar 4 Classes" para auditar Sync × Store.</p>
+                    </div>
+                </div>
+            </div>
         </section>
     </main>
 
@@ -434,6 +495,18 @@
         let nodeHeartbeats = {};
         let nodeWaitTimes = {};
         let timelineEvents = [];
+        let currentStoreState = {
+            replicas: {},
+            leader_id: null,
+            term: 0,
+            r_counter: 0,
+            dedup_hits: 0,
+            fencing_rejections: 0,
+            max_fencing_token: 0,
+            converged: false,
+            recent_history: [],
+            last_verifier: null
+        };
 
         // Efeito Sonoro de Alarme para Violações de Exclusão Mútua
         const alarmSound = new Audio('/static/alarm.wav');
@@ -717,7 +790,28 @@
                 renderHeatmap();
                 renderNodes();
                 updateCalculatedMetrics();
+                if (s.store) {
+                    currentStoreState = s.store;
+                    renderStorePanel();
+                    if (s.store.last_verifier) renderVerifierBox(s.store.last_verifier);
+                }
                 return;
+            }
+
+            if (data.type === 'STORE_SNAPSHOT' && data.store) {
+                currentStoreState = data.store;
+                renderStorePanel();
+                return;
+            }
+
+            if (data.type === 'VERIFIER_REPORT' && data.report) {
+                currentStoreState.last_verifier = data.report;
+                renderVerifierBox(data.report);
+                return;
+            }
+
+            if ((data.type === 'STORE_CRASHED' || data.type === 'FENCING_REJECTED' || data.type === 'STORE_STATUS') && data.message) {
+                addLog(`[${formatTime24h(data.ts || new Date())}] ${data.message}`, getLogClass(data.message));
             }
 
             // Eventos do Orquestrador de Carga
@@ -862,6 +956,8 @@
             if (msg.includes("ENTER")) return "enter";
             if (msg.includes("EXIT") || msg.includes("RELEASE")) return "exit";
             if (msg.includes("COMMITTED")) return "committed";
+            if (msg.includes("CRASH") || msg.includes("VIOLACAO") || msg.includes("STALE_FENCING")) return "error";
+            if (msg.includes("STORE") || msg.includes("LÍDER") || msg.includes("HOOK") || msg.includes("DEDUP")) return "warning";
             return "info";
         }
 
@@ -1135,7 +1231,12 @@
             'REV_PATH': '#f1c40f',
             'ENTER': '#e67e22',
             'EXIT': '#3498db',
-            'COMMITTED': '#2ecc71'
+            'COMMITTED': '#2ecc71',
+            'STORE': '#38bdf8',
+            'LEADER': '#2ecc71',
+            'CRASH': '#e74c3c',
+            'FENCING': '#a855f7',
+            'TRUNCATE': '#f59e0b'
         };
 
         function createTimelineElement(e) {
@@ -1679,6 +1780,13 @@
                 nodeWaitTimes[sender].push(ev.wait_ms);
             }
 
+            if (ev.type === 'STORE_SNAPSHOT' && ev.store) {
+                currentStoreState = ev.store;
+            }
+            if (ev.type === 'VERIFIER_REPORT' && ev.report) {
+                currentStoreState.last_verifier = ev.report;
+            }
+
             return {
                 eventEpochMs,
                 timeStr,
@@ -1788,6 +1896,10 @@
                         nodeWaitTimes[k] = [...s.metrics.node_wait_times[k]];
                     });
                 }
+                currentStoreState = s.store ? JSON.parse(JSON.stringify(s.store)) : {
+                    replicas: {}, leader_id: null, term: 0, r_counter: 0, dedup_hits: 0,
+                    fencing_rejections: 0, max_fencing_token: 0, converged: false, recent_history: [], last_verifier: null
+                };
             } else {
                 currentFathers = { "node2": "node1", "node3": "node1", "node4": "node1", "node5": "node1" };
                 currentTokenHolder = "node1";
@@ -1798,6 +1910,10 @@
                 csEntries = 0;
                 overlapCount = 0;
                 nodeWaitTimes = {};
+                currentStoreState = {
+                    replicas: {}, leader_id: null, term: 0, r_counter: 0, dedup_hits: 0,
+                    fencing_rejections: 0, max_fencing_token: 0, converged: false, recent_history: [], last_verifier: null
+                };
             }
 
             replayNodeLastEventTime = {};
@@ -1852,6 +1968,8 @@
             renderTopology();
             renderNodesReplay(lastEventTs);
             updateReplayMetricsAndChart(targetIndex);
+            renderStorePanel();
+            if (currentStoreState.last_verifier) renderVerifierBox(currentStoreState.last_verifier);
 
             document.getElementById('replay-slider').value = targetIndex;
             document.getElementById('replay-counter').innerText = `${targetIndex + 1} / ${replayEvents.length}`;
@@ -1876,6 +1994,8 @@
 
             renderNodesReplay(res.eventEpochMs);
             updateReplayMetricsAndChart(stepIndex);
+            if (ev.type === 'STORE_SNAPSHOT') renderStorePanel();
+            if (ev.type === 'VERIFIER_REPORT' && ev.report) renderVerifierBox(ev.report);
 
             document.getElementById('replay-slider').value = stepIndex;
             document.getElementById('replay-counter').innerText = `${stepIndex + 1} / ${replayEvents.length}`;
@@ -2011,6 +2131,194 @@
                 stepForward();
             }
         });
+
+        // ==============================================
+        // TP3: CLUSTER STORE RAFT, FALHAS F2 & VERIFICADOR
+        // ==============================================
+        function renderStorePanel() {
+            const st = currentStoreState || {};
+            const leaderEl = document.getElementById('store-leader-kpi');
+            const termEl = document.getElementById('store-term-kpi');
+            const rEl = document.getElementById('store-r-kpi');
+            const convEl = document.getElementById('store-conv-kpi');
+            const dedupEl = document.getElementById('store-dedup-kpi');
+            const fenceEl = document.getElementById('store-fence-kpi');
+
+            if (leaderEl) {
+                leaderEl.innerText = st.leader_id ? `👑 ${st.leader_id}` : '⚠️ Sem Líder';
+                leaderEl.style.color = st.leader_id ? '#2ecc71' : '#e74c3c';
+            }
+            if (termEl) termEl.innerText = st.term ?? 0;
+            if (rEl) rEl.innerText = st.r_counter ?? 0;
+            if (convEl) {
+                convEl.innerText = st.converged ? '✅ Convergido' : '⚠️ Divergente / Parcial';
+                convEl.style.color = st.converged ? '#2ecc71' : '#f39c12';
+            }
+            if (dedupEl) dedupEl.innerText = st.dedup_hits ?? 0;
+            if (fenceEl) fenceEl.innerText = `${st.max_fencing_token ?? 0} / ${st.fencing_rejections ?? 0}`;
+
+            const replicas = st.replicas || {};
+            const ids = Object.keys(replicas).sort();
+            const cardsEl = document.getElementById('store-cards-container');
+            if (cardsEl && ids.length > 0) {
+                cardsEl.innerHTML = ids.map(sid => {
+                    const r = replicas[sid];
+                    const role = r.alive ? (r.role || 'FOLLOWER') : 'CRASHED';
+                    const roleClass = `store-card-${role.toLowerCase()}`;
+                    const roleEmoji = role === 'LEADER' ? '👑' : (role === 'CRASHED' ? '💀' : (role === 'CANDIDATE' ? '🟠' : '🔵'));
+                    const hooksTxt = (r.active_hooks && r.active_hooks.length > 0) ? r.active_hooks.join(', ') : 'nenhum';
+                    return `
+                        <div class="store-card ${roleClass}">
+                            <div class="store-card-header">
+                                <span>${roleEmoji} ${sid}</span>
+                                <span class="store-role-badge role-${role}">${role}</span>
+                            </div>
+                            <div class="store-card-meta">
+                                <span>Term: <b>${r.term ?? 0}</b></span>
+                                <span>Log: <b>${r.log_length ?? 0}</b></span>
+                                <span>Commit: <b>${r.commit_index ?? 0}</b></span>
+                                <span>Applied: <b>${r.last_applied ?? 0}</b></span>
+                                <span>R.counter: <b>${r.counter ?? 0}</b></span>
+                                <span>Conflitos: <b>${r.log_conflicts_resolved ?? 0}</b></span>
+                                <span style="grid-column: 1 / span 2; color: #94a3b8;">Hooks: ${hooksTxt}</span>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            // Atualiza botões Crash/Reintegrar conforme estado vivo
+            ['store1', 'store2', 'store3'].forEach(sid => {
+                const btn = document.getElementById(`btn-store-toggle-${sid}`);
+                const rep = replicas[sid];
+                if (btn && rep) {
+                    if (rep.alive) {
+                        btn.innerText = `💀 Crash ${sid}`;
+                        btn.style.borderColor = '#ef4444';
+                        btn.style.color = '#fca5a5';
+                    } else {
+                        btn.innerText = `🔄 Reintegrar ${sid}`;
+                        btn.style.borderColor = '#2ecc71';
+                        btn.style.color = '#86efac';
+                    }
+                }
+            });
+
+            // Histórico recente de R
+            const histEl = document.getElementById('store-history-container');
+            const hist = st.recent_history || [];
+            if (histEl) {
+                if (hist.length === 0) {
+                    histEl.innerHTML = '<p style="color:#94a3b8;">Nenhuma operação aplicada em R ainda.</p>';
+                } else {
+                    const rows = hist.slice().reverse().slice(0, 8).map(h => `
+                        <tr>
+                            <td>#${h.seq_applied}</td>
+                            <td><code>${h.request_id}</code></td>
+                            <td>${h.sync_node || '-'}</td>
+                            <td>T${h.term} / idx ${h.log_index}</td>
+                            <td>f=${h.fencing_token ?? '-'}</td>
+                            <td><b>R=${h.value_after}</b></td>
+                        </tr>
+                    `).join('');
+                    histEl.innerHTML = `
+                        <table class="store-history-table">
+                            <thead><tr><th>Seq</th><th>request_id</th><th>Sync</th><th>Raft</th><th>Fencing</th><th>Valor</th></tr></thead>
+                            <tbody>${rows}</tbody>
+                        </table>
+                    `;
+                }
+            }
+        }
+
+        function renderVerifierBox(rep) {
+            const box = document.getElementById('verifier-report-container');
+            if (!box || !rep) return;
+            const c = rep.classification_counts || {};
+            const cs = rep.client_summary || {};
+            const syncV = rep.sync_verification || {};
+            const statusColor = rep.passed ? '#2ecc71' : '#e74c3c';
+            const statusText = rep.passed ? '✅ APROVADO (0 duplicatas, 0 perdas, 0 violações)' : '⚠️ ATENÇÃO — verificar divergências';
+            box.innerHTML = `
+                <div style="margin-bottom:8px; font-weight:bold; color:${statusColor};">${statusText}</div>
+                <div class="verifier-grid">
+                    <div class="verifier-item"><span>Aplicado 1x</span><b style="color:#2ecc71;">${c.applied_once ?? 0}</b></div>
+                    <div class="verifier-item"><span>Duplicado (&gt;1x)</span><b style="color:${(c.applied_multiple || 0) > 0 ? '#e74c3c' : '#2ecc71'};">${c.applied_multiple ?? 0}</b></div>
+                    <div class="verifier-item"><span>Não Aplicado</span><b>${c.not_applied ?? 0}</b></div>
+                    <div class="verifier-item"><span>Desconhecido</span><b style="color:#f39c12;">${c.unknown ?? 0}</b></div>
+                    <div class="verifier-item"><span>Perdas Confirmadas</span><b style="color:${(rep.lost_confirmed_count || 0) > 0 ? '#e74c3c' : '#2ecc71'};">${rep.lost_confirmed_count ?? 0}</b></div>
+                    <div class="verifier-item"><span>Violações Mutex</span><b style="color:${(syncV.overlap_events || 0) > 0 ? '#e74c3c' : '#2ecc71'};">${syncV.overlap_events ?? 0}</b></div>
+                    <div class="verifier-item"><span>Latência p50 / p95</span><b>${cs.latency_p50_ms ?? 0} / ${cs.latency_p95_ms ?? 0} ms</b></div>
+                    <div class="verifier-item"><span>Reenvios / Dedup</span><b>${cs.total_retries ?? 0} / ${rep.store_metrics?.dedup_hits ?? 0}</b></div>
+                </div>
+            `;
+        }
+
+        async function crashLeader() {
+            const resp = await fetch('/api/store/crash-leader', { method: 'POST' });
+            const data = await resp.json();
+            if (!resp.ok) {
+                alert(data.error || 'Erro ao derrubar líder.');
+                return;
+            }
+            if (data.store) { currentStoreState = data.store; renderStorePanel(); }
+        }
+
+        async function toggleStoreCrashRecover(storeId) {
+            const rep = (currentStoreState.replicas || {})[storeId];
+            const isAlive = rep ? rep.alive : true;
+            const endpoint = isAlive ? `/api/store/crash/${storeId}` : `/api/store/recover/${storeId}`;
+            const resp = await fetch(endpoint, { method: 'POST' });
+            const data = await resp.json();
+            if (!resp.ok) {
+                alert(data.error || `Erro em ${storeId}`);
+                return;
+            }
+            if (data.store) { currentStoreState = data.store; renderStorePanel(); }
+        }
+
+        async function armSelectedHook() {
+            const preset = document.getElementById('hook-preset-select').value;
+            let body = { hook: 'after_commit_before_reply', mode: 'crash', replicate_to_n: 0, trigger_after: 1 };
+            if (preset === 'm2a_crash') {
+                body = { hook: 'after_receive_before_append', mode: 'crash', trigger_after: 1 };
+            } else if (preset === 'm3a_conflict') {
+                body = { hook: 'during_replication', mode: 'crash', replicate_to_n: 0, trigger_after: 1 };
+            } else if (preset === 'm3b_partial') {
+                body = { hook: 'during_replication', mode: 'crash', replicate_to_n: 1, trigger_after: 1 };
+            } else if (preset === 'm2b_pause') {
+                body = { hook: 'after_commit_before_reply', mode: 'pause', pause_ms: 5000, trigger_after: 1 };
+            }
+            const resp = await fetch('/api/store/hook', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            const data = await resp.json();
+            if (!resp.ok) {
+                alert(data.error || 'Erro ao armar hook.');
+                return;
+            }
+            if (data.store) { currentStoreState = data.store; renderStorePanel(); }
+        }
+
+        async function clearAllHooks() {
+            const resp = await fetch('/api/store/clear-hooks', { method: 'POST' });
+            const data = await resp.json();
+            if (data.store) { currentStoreState = data.store; renderStorePanel(); }
+        }
+
+        async function testFencingF1() {
+            const resp = await fetch('/api/store/test-fencing', { method: 'POST' });
+            const data = await resp.json();
+            if (data.store) { currentStoreState = data.store; renderStorePanel(); }
+        }
+
+        async function runVerifierNow() {
+            const resp = await fetch('/api/verifier');
+            const rep = await resp.json();
+            renderVerifierBox(rep);
+        }
     </script>
 </body>
 </html>

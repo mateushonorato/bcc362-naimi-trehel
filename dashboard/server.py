@@ -1,18 +1,14 @@
 """
-dashboard/server.py — Dashboard Web do Cluster Sync (Naimi–Tréhel)
+dashboard/server.py — Dashboard Web do Cluster Sync (Naimi–Tréhel) + Cluster Store (Raft TP3)
 BCC362 — Sistemas Distribuídos | UFOP | Professor Joubert Lima
 
-Servidor FastAPI que recebe eventos HTTP dos nós e do observador e os transmite
-via WebSocket ao navegador em tempo real. Mantém o estado consolidado em memória
-para que conexões novas ou recarregamentos de página (F5) restaurem instantaneamente
-a topologia, métricas e histórico completos.
-
-Controles Avançados Integrados:
-  - Visualização da Fila Distribuída FIFO (next_queue) e Árvore Lógica (father)
-  - Player Multimídia Quadro a Quadro (Step-by-step) para apresentações
-  - Gerenciador de Gravações e Replay (Upload, Download JSON, Dropdown)
-  - Orquestrador de Carga e Cenários de Teste (Normal, Alta Contenção, Localidade, Passo Manual)
-  - Botão de Reset de Métricas
+Recebe eventos HTTP dos nós do Sync, do Observador e das réplicas do Cluster Store Raft
+e transmite em tempo real via WebSocket. Inclui:
+  - Visualização da árvore dinâmica Naimi–Tréhel (father) e fila FIFO (next)
+  - Painel em tempo real do Cluster Store Raft (papéis, termo, log, commit, R, histórico)
+  - Controles de Falhas F2 (crash de líder/seguidor, reintegração, hooks M2/M3, fencing F1)
+  - Execução ao vivo do Verificador Oficial das 4 categorias
+  - Player quadro a quadro e gravação/importação de sessões
 """
 
 import asyncio
@@ -22,35 +18,67 @@ import random
 import socket
 import subprocess
 import time
+import urllib.error
 import urllib.request
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
-from fastapi.staticfiles import StaticFiles
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
-app = FastAPI(title="Cluster Sync Dashboard")
-app.mount("/static", StaticFiles(directory="dashboard/static"), name="static")
+import verifier as tp3_verifier
 
 SESSIONS_DIR = "dashboard/sessions"
 os.makedirs(SESSIONS_DIR, exist_ok=True)
 
-# ---------------------------------------------------------------------------
-# Escala ativa do cluster (5 ou 10 nós)
-# ---------------------------------------------------------------------------
 current_scale = 5
 
 
+def parse_store_peers_map() -> dict[str, str]:
+    raw = os.environ.get(
+        "STORE_PEERS",
+        "store1=http://store1:7000,store2=http://store2:7000,store3=http://store3:7000",
+    )
+    in_docker = bool(os.environ.get("RUNNING_IN_DOCKER") or os.path.exists("/.dockerenv"))
+    mapping: dict[str, str] = {}
+    for idx, item in enumerate([x.strip() for x in raw.split(",") if x.strip()], start=1):
+        if "=" in item:
+            sid, url = item.split("=", 1)
+            sid, url = sid.strip(), url.strip().rstrip("/")
+        else:
+            sid = f"store{idx}"
+            url = item.rstrip("/")
+        if not in_docker and sid.startswith("store"):
+            try:
+                num = int(sid.replace("store", ""))
+                url = f"http://localhost:{7000 + num}"
+            except ValueError:
+                pass
+        mapping[sid] = url
+    return mapping
+
+
+def get_store_peers() -> dict[str, str]:
+    return parse_store_peers_map()
+
+
+def get_observer_url() -> str:
+    env_obs = os.environ.get("OBSERVER_URL")
+    if env_obs and (os.environ.get("RUNNING_IN_DOCKER") or os.path.exists("/.dockerenv")):
+        return env_obs.rstrip("/")
+    return env_obs.rstrip("/") if env_obs and "localhost" in env_obs else (
+        env_obs.rstrip("/")
+        if (os.environ.get("RUNNING_IN_DOCKER") or os.path.exists("/.dockerenv")) and env_obs
+        else "http://localhost:9000"
+    )
+
+
 def get_host_project_dir() -> str:
-    """Detecta dinamicamente o diretório do projeto no host (sem caminhos hardcoded)."""
-    # 1. Se explicitamente configurado pelo usuário, respeita
     env_dir = os.environ.get("HOST_PROJECT_DIR")
     if env_dir:
         return env_dir
-
-    # 2. Se estiver rodando dentro do container Docker com docker.sock montado,
-    # consulta o Docker daemon para descobrir onde o diretório /app está montado no Host.
     if os.environ.get("RUNNING_IN_DOCKER"):
         hostname = os.environ.get("HOSTNAME", socket.gethostname())
         try:
@@ -58,20 +86,16 @@ def get_host_project_dir() -> str:
             res = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=5)
             if res.returncode == 0 and res.stdout.strip():
                 return res.stdout.strip()
-
             cmd_label = f'docker inspect {hostname} --format "{{{{ index .Config.Labels \\"com.docker.compose.project.working_dir\\" }}}}"'
             res_label = subprocess.run(cmd_label, shell=True, capture_output=True, text=True, timeout=5)
             if res_label.returncode == 0 and res_label.stdout.strip():
                 return res_label.stdout.strip()
         except Exception as e:
-            print(f"[WARN] Falha ao autodetectar HOST_PROJECT_DIR via docker inspect: {e}", flush=True)
-
-    # 3. Fallback: diretório raiz do projeto no filesystem (execução fora do Docker)
+            print(f"[WARN] Falha ao autodetectar HOST_PROJECT_DIR: {e}", flush=True)
     return str(Path(__file__).resolve().parent.parent)
 
 
 def get_docker_project_name() -> str:
-    """Detecta o nome do projeto Docker Compose dos nós existentes (ex: sd2)."""
     try:
         cmd = 'docker ps -a --filter "name=node1" --format "{{.Label \\"com.docker.compose.project\\"}}"'
         res = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=5)
@@ -84,16 +108,19 @@ def get_docker_project_name() -> str:
 
 
 def is_docker_swarm() -> bool:
-    """Detecta se o cluster atual está rodando sob Docker Swarm ativo."""
     try:
         res = subprocess.run(
             ["docker", "info", "--format", "{{.Swarm.LocalNodeState}}"],
-            capture_output=True, text=True, timeout=3
+            capture_output=True,
+            text=True,
+            timeout=3,
         )
         if res.returncode == 0 and res.stdout.strip() == "active":
             res_svc = subprocess.run(
                 ["docker", "service", "ls", "-q"],
-                capture_output=True, text=True, timeout=3
+                capture_output=True,
+                text=True,
+                timeout=3,
             )
             return res_svc.returncode == 0 and bool(res_svc.stdout.strip())
     except Exception:
@@ -101,48 +128,48 @@ def is_docker_swarm() -> bool:
     return False
 
 
-def get_swarm_node_services() -> dict[int, str]:
-    """Retorna dicionário {i: service_name} dos serviços de nós no Docker Swarm."""
+def get_swarm_services_by_prefix(prefix: str, count_max: int = 10) -> dict[int, str]:
     mapping = {}
     try:
         res = subprocess.run(
             ["docker", "service", "ls", "--format", "{{.Name}}"],
-            capture_output=True, text=True, timeout=5
+            capture_output=True,
+            text=True,
+            timeout=5,
         )
         if res.returncode == 0:
             for line in res.stdout.splitlines():
                 name = line.strip()
-                for i in range(1, 11):
-                    if name == f"node{i}" or name.endswith(f"_node{i}"):
+                for i in range(1, count_max + 1):
+                    if name == f"{prefix}{i}" or name.endswith(f"_{prefix}{i}"):
                         mapping[i] = name
     except Exception as e:
-        print(f"[WARN] Erro ao listar serviços Swarm: {e}", flush=True)
+        print(f"[WARN] Erro ao listar serviços Swarm ({prefix}): {e}", flush=True)
     return mapping
 
 
+def get_swarm_node_services() -> dict[int, str]:
+    return get_swarm_services_by_prefix("node", 10)
+
+
 def set_cluster_scale_containers(scale: int):
-    """Sobe ou para contêineres node6..node10 dinamicamente (compatível com Swarm e Compose)."""
     if is_docker_swarm():
         swarm_services = get_swarm_node_services()
         targets = [swarm_services[i] for i in range(6, 11) if i in swarm_services]
         if targets:
             rep = 1 if scale == 10 else 0
             scale_args = " ".join([f"{svc}={rep}" for svc in targets])
-            cmd = f"docker service scale -d {scale_args}"
-            print(f"[SCALE SWARM] Executing: {cmd}", flush=True)
-            res = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=10)
-            if res.returncode != 0:
-                print(f"[SCALE SWARM ERROR] {res.stderr}", flush=True)
-            else:
-                print(f"[SCALE SWARM SUCCESS] Escalado {targets} para {rep} réplicas.", flush=True)
-        else:
-            print("[WARN] Serviços node6..node10 não encontrados no Docker Swarm.", flush=True)
+            subprocess.run(
+                f"docker service scale -d {scale_args}",
+                shell=True,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
     else:
-        # Modo Docker Compose (Local)
         host_project_dir = get_host_project_dir()
         compose_f1 = "/app/docker-compose.yml" if os.path.exists("/app/docker-compose.yml") else "docker-compose.yml"
         compose_f2 = "/app/docker-compose.ten-nodes.yml" if os.path.exists("/app/docker-compose.ten-nodes.yml") else "docker-compose.ten-nodes.yml"
-
         proj_dir_arg = f"--project-directory {host_project_dir}" if host_project_dir else ""
         proj_name = get_docker_project_name()
         proj_name_arg = f"-p {proj_name}" if proj_name else ""
@@ -151,15 +178,8 @@ def set_cluster_scale_containers(scale: int):
             cmd = f"docker compose {proj_name_arg} -f {compose_f1} -f {compose_f2} {proj_dir_arg} up -d node6 node7 node8 node9 node10"
         else:
             cmd = f"docker compose {proj_name_arg} -f {compose_f1} -f {compose_f2} {proj_dir_arg} stop -t 1 node6 node7 node8 node9 node10"
+        subprocess.run(cmd, shell=True, capture_output=True, text=True)
 
-        print(f"[SCALE COMPOSE] Executing: {cmd}", flush=True)
-        res = subprocess.run(cmd, shell=True, capture_output=True, text=True)
-        if res.returncode != 0:
-            print(f"[SCALE ERROR] {res.stderr}", flush=True)
-        else:
-            print(f"[SCALE SUCCESS] Cluster scale set to {scale} nodes.", flush=True)
-
-    # Quando escala para 10 nós, aguarda até 4 segundos para que os nós 6..10 estejam respondendo
     if scale == 10:
         for i in range(6, 11):
             url = resolve_node_url(f"node{i}")
@@ -174,7 +194,6 @@ def set_cluster_scale_containers(scale: int):
 
 
 def sync_cluster_topology_scale(scale: int):
-    """Sincroniza os nós conhecidos e arestas no estado do dashboard."""
     global cluster_state
     if scale == 10:
         cluster_state["topology"]["known_nodes"] = [f"node{i}" for i in range(1, 11)]
@@ -189,23 +208,46 @@ def sync_cluster_topology_scale(scale: int):
             cluster_state["topology"]["edges"].pop(n_id, None)
             cluster_state["topology"]["next_queues"].pop(n_id, None)
             cluster_state["metrics"]["node_wait_times"].pop(n_id, None)
-
-        # Se algum nó remanescente apontava para nós desligados, reconecta à raiz
         for i in range(1, 6):
             n_id = f"node{i}"
             f = cluster_state["topology"]["edges"].get(n_id)
             if f and f in [f"node{k}" for k in range(6, 11)]:
                 cluster_state["topology"]["edges"][n_id] = "node1" if n_id != "node1" else None
-
         if cluster_state["topology"]["token_holder"] in [f"node{k}" for k in range(6, 11)]:
             cluster_state["topology"]["token_holder"] = "node1"
-
-    # Reseta os nós e o observer para estado consistente
     reset_nodes_and_observer(scale)
 
 
+def _send_sync_request(url: str, body_bytes: bytes, timeout: float = 300.0):
+    req = urllib.request.Request(
+        url,
+        data=body_bytes,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            data = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            data = {"raw": raw}
+        data["_http_code"] = e.code
+        return data
+
+
+def _get_json_sync(url: str, timeout: float = 0.8) -> dict | None:
+    try:
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
 def reset_nodes_and_observer(scale: int):
-    """Envia requisição /reset aos nós ativos e ao observador passivo."""
     nodes = [f"node{i}" for i in range(1, scale + 1)]
     for node_id in nodes:
         url = resolve_node_url(node_id)
@@ -213,15 +255,22 @@ def reset_nodes_and_observer(scale: int):
             _send_sync_request(f"{url}/reset", b"{}", timeout=2.0)
         except Exception:
             pass
-    obs_url = os.environ.get("OBSERVER_URL", "http://observer:9000")
+    obs_url = get_observer_url()
     try:
         _send_sync_request(f"{obs_url}/reset", b"{}", timeout=2.0)
     except Exception:
         pass
 
 
+def reset_all_stores():
+    for sid, url in get_store_peers().items():
+        try:
+            _send_sync_request(f"{url}/admin/fault", json.dumps({"action": "reset"}).encode("utf-8"), timeout=2.0)
+        except Exception:
+            pass
+
+
 def set_nodes_sync_enabled(nodes: list, enabled: bool):
-    """Habilita ou desabilita o algoritmo de sincronização nos nós (Prova de Instrumentação)."""
     for node_id in nodes:
         url = resolve_node_url(node_id)
         try:
@@ -230,8 +279,9 @@ def set_nodes_sync_enabled(nodes: list, enabled: bool):
         except Exception as e:
             print(f"[WARN] Failed to set sync on {node_id}: {e}", flush=True)
 
+
 # ---------------------------------------------------------------------------
-# Estado global consolidado mantido em memória
+# Estado global consolidado em memória
 # ---------------------------------------------------------------------------
 cluster_state = {
     "topology": {
@@ -239,17 +289,56 @@ cluster_state = {
         "token_holder": "node1",
         "in_cs": [],
         "known_nodes": ["node1", "node2", "node3", "node4", "node5"],
-        "next_queues": {}
+        "next_queues": {},
     },
     "metrics": {
         "total_messages": 0,
         "cs_entries": 0,
         "overlap_count": 0,
-        "node_wait_times": {}
+        "node_wait_times": {},
+    },
+    "store": {
+        "replicas": {},
+        "leader_id": None,
+        "term": 0,
+        "r_counter": 0,
+        "dedup_hits": 0,
+        "fencing_rejections": 0,
+        "max_fencing_token": 0,
+        "converged": False,
+        "recent_history": [],
+        "last_verifier": None,
     },
     "recent_logs": [],
-    "recent_timeline": []
+    "recent_timeline": [],
 }
+
+
+def append_dashboard_log(msg: str, sender: str = "sistema", kw_hint: str | None = None):
+    ts = datetime.now().astimezone().isoformat()
+    cluster_state["recent_logs"].insert(0, {"ts": ts, "msg": msg, "sender": sender})
+    if len(cluster_state["recent_logs"]) > 100:
+        cluster_state["recent_logs"].pop()
+
+    keywords = ["REQUEST", "TOKEN", "REV_PATH", "ENTER", "EXIT", "COMMITTED", "STORE", "LEADER", "CRASH", "FENCING", "TRUNCATE"]
+    matched = kw_hint
+    if not matched:
+        for kw in keywords:
+            if kw in msg:
+                matched = kw
+                break
+    if matched:
+        cluster_state["recent_timeline"].insert(
+            0,
+            {
+                "type": matched,
+                "desc": msg.replace(f"[{matched}]", "").replace(f"[{matched:<9}]", "").strip(),
+                "node": sender,
+                "time": ts,
+            },
+        )
+        if len(cluster_state["recent_timeline"]) > 25:
+            cluster_state["recent_timeline"].pop()
 
 
 def update_cluster_state(body: dict):
@@ -297,8 +386,6 @@ def update_cluster_state(body: dict):
         node = body.get("node") or body.get("node_id")
         q = body.get("next_queue", [])
         if node:
-            if "next_queues" not in cluster_state["topology"]:
-                cluster_state["topology"]["next_queues"] = {}
             if q:
                 cluster_state["topology"]["next_queues"][node] = q
             else:
@@ -308,23 +395,17 @@ def update_cluster_state(body: dict):
         ev = body.get("event")
         nid = body.get("node_id")
         active_nodes = body.get("active_nodes")
-
         if not isinstance(cluster_state["topology"].get("in_cs"), list):
             old = cluster_state["topology"].get("in_cs")
             cluster_state["topology"]["in_cs"] = [old] if old else []
-
         if active_nodes is not None:
             cluster_state["topology"]["in_cs"] = list(active_nodes)
         else:
-            if ev == "BEGIN" and nid:
-                if nid not in cluster_state["topology"]["in_cs"]:
-                    cluster_state["topology"]["in_cs"].append(nid)
-            elif ev == "END" and nid:
-                if nid in cluster_state["topology"]["in_cs"]:
-                    cluster_state["topology"]["in_cs"].remove(nid)
-
+            if ev == "BEGIN" and nid and nid not in cluster_state["topology"]["in_cs"]:
+                cluster_state["topology"]["in_cs"].append(nid)
+            elif ev == "END" and nid and nid in cluster_state["topology"]["in_cs"]:
+                cluster_state["topology"]["in_cs"].remove(nid)
         body["in_cs"] = list(cluster_state["topology"]["in_cs"])
-
         if ev == "END":
             cluster_state["metrics"]["cs_entries"] += 1
         if body.get("overlap"):
@@ -338,33 +419,80 @@ def update_cluster_state(body: dict):
             if len(times) > 50:
                 times.pop(0)
 
-    # Registra log recente
+    elif event_type == "STORE_STATUS":
+        sid = body.get("store_id")
+        if sid:
+            cluster_state["store"]["replicas"][sid] = {**body, "alive": True}
+            _recompute_store_summary()
+
+    elif event_type == "STORE_CRASHED":
+        sid = body.get("store_id")
+        if sid and sid in cluster_state["store"]["replicas"]:
+            cluster_state["store"]["replicas"][sid]["alive"] = False
+            cluster_state["store"]["replicas"][sid]["role"] = "CRASHED"
+
     msg = body.get("message")
     if msg:
-        cluster_state["recent_logs"].insert(0, {
-            "ts": datetime.now().astimezone().isoformat(),
-            "msg": msg,
-            "sender": sender or "sistema"
-        })
-        if len(cluster_state["recent_logs"]) > 100:
-            cluster_state["recent_logs"].pop()
+        append_dashboard_log(msg, sender=sender or "sistema")
 
-        # Registra evento na timeline se for uma etapa chave do protocolo
-        for kw in ["REQUEST", "TOKEN", "REV_PATH", "ENTER", "EXIT", "COMMITTED"]:
-            if kw in msg:
-                cluster_state["recent_timeline"].insert(0, {
-                    "type": kw,
-                    "desc": msg.replace(f"[{kw}]", "").replace(f"[{kw:<9}]", "").strip(),
-                    "node": sender or "sistema",
-                    "time": datetime.now().astimezone().isoformat()
-                })
-                if len(cluster_state["recent_timeline"]) > 20:
-                    cluster_state["recent_timeline"].pop()
-                break
+
+def _recompute_store_summary():
+    replicas = cluster_state["store"]["replicas"]
+    alive = [r for r in replicas.values() if r.get("alive")]
+    leaders = [r for r in alive if r.get("role") == "LEADER"]
+    leaders.sort(key=lambda r: int(r.get("term", 0)), reverse=True)
+    leader = leaders[0] if leaders else None
+    best = leader or (
+        max(alive, key=lambda r: (int(r.get("term", 0)), int(r.get("commit_index", 0))))
+        if alive
+        else None
+    )
+
+    cluster_state["store"]["leader_id"] = leader.get("store_id") if leader else None
+    cluster_state["store"]["term"] = int(best.get("term", 0)) if best else 0
+    cluster_state["store"]["r_counter"] = int(best.get("counter", 0)) if best else 0
+    cluster_state["store"]["recent_history"] = list(best.get("recent_history", [])) if best else []
+    cluster_state["store"]["dedup_hits"] = sum(int(r.get("dedup_hits", 0)) for r in alive)
+    cluster_state["store"]["fencing_rejections"] = sum(int(r.get("fencing_rejections", 0)) for r in alive)
+    cluster_state["store"]["max_fencing_token"] = max((int(r.get("max_fencing_token", 0)) for r in alive), default=0)
+
+    sigs = {
+        (int(r.get("counter", 0)), int(r.get("commit_index", 0)), int(r.get("last_applied", 0)))
+        for r in alive
+    }
+    cluster_state["store"]["converged"] = len(alive) > 0 and len(sigs) == 1
+
+
+def poll_stores_sync() -> dict:
+    peers = get_store_peers()
+    new_replicas = {}
+    for sid, url in peers.items():
+        st = _get_json_sync(f"{url}/store/status", timeout=0.6)
+        if st:
+            new_replicas[sid] = {**st, "alive": True}
+        else:
+            prev = cluster_state["store"]["replicas"].get(sid, {})
+            new_replicas[sid] = {
+                "store_id": sid,
+                "role": "CRASHED",
+                "term": prev.get("term", 0),
+                "log_length": prev.get("log_length", 0),
+                "commit_index": prev.get("commit_index", 0),
+                "last_applied": prev.get("last_applied", 0),
+                "counter": prev.get("counter", 0),
+                "dedup_hits": prev.get("dedup_hits", 0),
+                "fencing_rejections": prev.get("fencing_rejections", 0),
+                "log_conflicts_resolved": prev.get("log_conflicts_resolved", 0),
+                "active_hooks": [],
+                "alive": False,
+            }
+    cluster_state["store"]["replicas"] = new_replicas
+    _recompute_store_summary()
+    return json.loads(json.dumps(cluster_state["store"]))
 
 
 # ---------------------------------------------------------------------------
-# Gerenciador de conexões WebSocket
+# WebSockets, gravação e ciclo de vida
 # ---------------------------------------------------------------------------
 class ConnectionManager:
     def __init__(self):
@@ -384,14 +512,12 @@ class ConnectionManager:
             try:
                 await ws.send_text(text)
             except Exception:
-                self.active.remove(ws)
+                if ws in self.active:
+                    self.active.remove(ws)
 
 
 manager = ConnectionManager()
 
-# ---------------------------------------------------------------------------
-# Gravação e replay de sessões
-# ---------------------------------------------------------------------------
 recording_buffer: list[dict] = []
 is_recording: bool = False
 recording_meta: dict = {}
@@ -404,8 +530,66 @@ def record_event(payload: dict):
         recording_buffer.append(p)
 
 
+_poller_task: asyncio.Task | None = None
+
+
+async def _store_poller_loop():
+    last_sig = None
+    while True:
+        try:
+            snapshot = await asyncio.to_thread(poll_stores_sync)
+            sig = json.dumps(
+                {
+                    "leader_id": snapshot.get("leader_id"),
+                    "term": snapshot.get("term"),
+                    "r_counter": snapshot.get("r_counter"),
+                    "converged": snapshot.get("converged"),
+                    "replicas": {
+                        k: (
+                            v.get("alive"),
+                            v.get("role"),
+                            v.get("term"),
+                            v.get("log_length"),
+                            v.get("commit_index"),
+                            v.get("last_applied"),
+                            v.get("counter"),
+                            v.get("dedup_hits"),
+                            v.get("fencing_rejections"),
+                            v.get("log_conflicts_resolved"),
+                            v.get("active_hooks"),
+                        )
+                        for k, v in snapshot.get("replicas", {}).items()
+                    },
+                },
+                sort_keys=True,
+            )
+            if sig != last_sig:
+                last_sig = sig
+                ev = {"type": "STORE_SNAPSHOT", "store": snapshot}
+                await manager.broadcast(ev)
+                record_event(ev)
+        except Exception:
+            pass
+        await asyncio.sleep(0.8)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global _poller_task
+    _poller_task = asyncio.create_task(_store_poller_loop())
+    try:
+        yield
+    finally:
+        if _poller_task:
+            _poller_task.cancel()
+
+
+app = FastAPI(title="Cluster Sync + Raft Store Dashboard", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory="dashboard/static"), name="static")
+
+
 # ---------------------------------------------------------------------------
-# Orquestrador de Carga e Cenários de Teste (Opção 1 - Via HTTP nos Nós)
+# Orquestrador de Carga
 # ---------------------------------------------------------------------------
 workload_tasks: list[asyncio.Task] = []
 workload_status: dict = {
@@ -413,28 +597,16 @@ workload_status: dict = {
     "scenario": None,
     "completed": 0,
     "total": 0,
-    "message": "Nenhum teste em execução."
+    "message": "Nenhum teste em execução.",
 }
-
-
-def _send_sync_request(url: str, body_bytes: bytes, timeout: float = 300.0):
-    req = urllib.request.Request(
-        url, data=body_bytes,
-        headers={"Content-Type": "application/json"},
-        method="POST"
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
 
 
 def resolve_node_url(node_id: str) -> str:
     override = os.environ.get(f"{node_id.upper()}_URL")
     if override:
         return override
-    # Se estiver rodando dentro de rede Docker
     if os.environ.get("RUNNING_IN_DOCKER") or os.path.exists("/.dockerenv"):
         return f"http://{node_id}:8000"
-    # Se estiver rodando no host diretamente com portas mapeadas
     if node_id.startswith("node"):
         try:
             num = int(node_id.replace("node", ""))
@@ -450,32 +622,33 @@ async def run_node_workload(node_id: str, client_id: str, num_requests: int, min
         if not workload_status["running"]:
             break
         req_id = f"{client_id}-{seq:03d}"
-        body = json.dumps({"resource": "R", "request_id": req_id}).encode("utf-8")
-        try:
-            await asyncio.to_thread(_send_sync_request, f"{target_url}/client/request", body)
-            workload_status["completed"] += 1
-            await manager.broadcast({"type": "WORKLOAD_PROGRESS", "status": workload_status})
-        except Exception:
-            pass
+        body = json.dumps({"resource": "R", "request_id": req_id, "client_id": client_id}).encode("utf-8")
+        for attempt in range(1, 5):
+            if not workload_status["running"]:
+                break
+            try:
+                resp = await asyncio.to_thread(_send_sync_request, f"{target_url}/client/request", body, 12.0)
+                if resp.get("status") == "COMMITTED":
+                    workload_status["completed"] += 1
+                    await manager.broadcast({"type": "WORKLOAD_PROGRESS", "status": workload_status})
+                    break
+                await asyncio.sleep(0.5)
+            except Exception:
+                await asyncio.sleep(0.5)
         if seq < num_requests and max_sleep > 0 and workload_status["running"]:
             await asyncio.sleep(random.uniform(min_sleep, max_sleep))
 
 
 # ---------------------------------------------------------------------------
-# Endpoints HTTP da Aplicação
+# Endpoints HTTP e WebSocket
 # ---------------------------------------------------------------------------
 @app.post("/event")
 async def receive_event(request: Request):
     body = await request.json()
     event_type = body.get("type", "LOG")
-
-    # Atualiza o estado central consolidado
     update_cluster_state(body)
-
-    # Normaliza e transmite em broadcast
     payload = {"type": event_type, **body}
     payload.setdefault("ts", datetime.now().astimezone().isoformat())
-
     await manager.broadcast(payload)
     record_event(payload)
     return {"status": "ok"}
@@ -484,23 +657,32 @@ async def receive_event(request: Request):
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     await manager.connect(ws)
-    # Envia imediatamente o estado consolidado ao cliente recém-conectado
-    await ws.send_text(json.dumps({
-        "type": "INIT",
-        "state": cluster_state,
-        "workload": workload_status,
-        "scale": current_scale
-    }))
+    await asyncio.to_thread(poll_stores_sync)
+    await ws.send_text(
+        json.dumps(
+            {
+                "type": "INIT",
+                "state": cluster_state,
+                "workload": workload_status,
+                "scale": current_scale,
+            }
+        )
+    )
     try:
         while True:
             data = await ws.receive_text()
             if data == "GET_STATE":
-                await ws.send_text(json.dumps({
-                    "type": "INIT",
-                    "state": cluster_state,
-                    "workload": workload_status,
-                    "scale": current_scale
-                }))
+                await asyncio.to_thread(poll_stores_sync)
+                await ws.send_text(
+                    json.dumps(
+                        {
+                            "type": "INIT",
+                            "state": cluster_state,
+                            "workload": workload_status,
+                            "scale": current_scale,
+                        }
+                    )
+                )
     except WebSocketDisconnect:
         manager.disconnect(ws)
 
@@ -511,9 +693,6 @@ async def root():
         return HTMLResponse(f.read())
 
 
-# ---------------------------------------------------------------------------
-# Endpoints de Topologia e Escala Dinâmica (5 ou 10 Nós)
-# ---------------------------------------------------------------------------
 @app.post("/api/cluster/scale")
 async def change_scale(request: Request):
     global current_scale
@@ -521,25 +700,225 @@ async def change_scale(request: Request):
     scale = int(body.get("scale", 5))
     if scale not in [5, 10]:
         return JSONResponse(status_code=400, content={"error": "Escala inválida (use 5 ou 10)"})
-
     try:
         current_scale = scale
         await asyncio.to_thread(set_cluster_scale_containers, scale)
         sync_cluster_topology_scale(scale)
-
-        await manager.broadcast({
-            "type": "SCALE_CHANGED",
-            "scale": scale,
-            "state": cluster_state
-        })
+        await manager.broadcast({"type": "SCALE_CHANGED", "scale": scale, "state": cluster_state})
         return {"status": "ok", "scale": scale, "state": cluster_state}
     except Exception as e:
-        print(f"[ERROR] Erro ao alterar escala: {e}", flush=True)
         return JSONResponse(status_code=500, content={"error": str(e), "scale": current_scale})
 
 
 # ---------------------------------------------------------------------------
-# Endpoints de Controle de Testes (Workload)
+# Endpoints de Controle de Falhas F2 & Verificador (TP3)
+# ---------------------------------------------------------------------------
+def _docker_container_name_for_store(store_id: str) -> str | None:
+    res = subprocess.run(
+        ["docker", "ps", "-a", "--filter", f"label=com.docker.compose.service={store_id}", "--format", "{{.Names}}"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+    if lines:
+        return lines[0]
+    res2 = subprocess.run(
+        ["docker", "ps", "-a", "--filter", f"name={store_id}", "--format", "{{.Names}}"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    lines2 = [ln.strip() for ln in res2.stdout.splitlines() if ln.strip()]
+    return lines2[0] if lines2 else None
+
+
+def crash_store_sync(store_id: str) -> dict:
+    peers = get_store_peers()
+    url = peers.get(store_id)
+    if not url:
+        raise ValueError(f"Store desconhecido: {store_id}")
+    try:
+        _send_sync_request(f"{url}/admin/fault", json.dumps({"action": "crash"}).encode("utf-8"), timeout=2.0)
+    except Exception:
+        cname = _docker_container_name_for_store(store_id)
+        if cname:
+            subprocess.run(["docker", "kill", cname], capture_output=True, text=True, timeout=5)
+    time.sleep(0.15)
+    snap = poll_stores_sync()
+    return {"status": "crashed", "store_id": store_id, "store": snap}
+
+
+def recover_store_sync(store_id: str) -> dict:
+    if is_docker_swarm():
+        svcs = get_swarm_services_by_prefix("store", 5)
+        idx = int(store_id.replace("store", ""))
+        if idx in svcs:
+            subprocess.run(["docker", "service", "scale", "-d", f"{svcs[idx]}=1"], capture_output=True, text=True, timeout=10)
+    else:
+        cname = _docker_container_name_for_store(store_id)
+        if cname:
+            subprocess.run(["docker", "start", cname], capture_output=True, text=True, timeout=10)
+        else:
+            host_project_dir = get_host_project_dir()
+            proj = get_docker_project_name()
+            proj_arg = f"-p {proj}" if proj else ""
+            dir_arg = f"--project-directory {host_project_dir}" if host_project_dir else ""
+            f1 = "/app/docker-compose.yml" if os.path.exists("/app/docker-compose.yml") else "docker-compose.yml"
+            subprocess.run(f"docker compose {proj_arg} -f {f1} {dir_arg} start {store_id}", shell=True, capture_output=True, text=True, timeout=10)
+
+    url = get_store_peers().get(store_id)
+    if url:
+        for _ in range(25):
+            if _get_json_sync(f"{url}/store/status", timeout=0.5):
+                break
+            time.sleep(0.2)
+    snap = poll_stores_sync()
+    return {"status": "recovered", "store_id": store_id, "store": snap}
+
+
+@app.post("/api/store/crash/{store_id}")
+async def api_crash_store(store_id: str):
+    try:
+        res = await asyncio.to_thread(crash_store_sync, store_id)
+        msg = f"[{store_id}] 💀 CRASH F2 provocado via Dashboard"
+        append_dashboard_log(msg, sender=store_id, kw_hint="CRASH")
+        await manager.broadcast({"type": "LOG", "node_id": store_id, "message": msg})
+        await manager.broadcast({"type": "STORE_SNAPSHOT", "store": res["store"]})
+        return res
+    except Exception as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
+
+
+@app.post("/api/store/recover/{store_id}")
+async def api_recover_store(store_id: str):
+    try:
+        res = await asyncio.to_thread(recover_store_sync, store_id)
+        msg = f"[{store_id}] 🔄 REINTEGRAÇÃO iniciada via Dashboard (catch-up Raft)"
+        append_dashboard_log(msg, sender=store_id, kw_hint="STORE")
+        await manager.broadcast({"type": "LOG", "node_id": store_id, "message": msg})
+        await manager.broadcast({"type": "STORE_SNAPSHOT", "store": res["store"]})
+        return res
+    except Exception as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
+
+
+@app.post("/api/store/crash-leader")
+async def api_crash_leader():
+    snap = await asyncio.to_thread(poll_stores_sync)
+    leader_id = snap.get("leader_id")
+    if not leader_id:
+        return JSONResponse(status_code=409, content={"error": "Nenhum líder Raft ativo no momento."})
+    res = await asyncio.to_thread(crash_store_sync, leader_id)
+    msg = f"[{leader_id}] 👑💀 Líder Raft derrubado via Dashboard (disparando eleição)"
+    append_dashboard_log(msg, sender=leader_id, kw_hint="CRASH")
+    await manager.broadcast({"type": "LOG", "node_id": leader_id, "message": msg})
+    await manager.broadcast({"type": "STORE_SNAPSHOT", "store": res["store"]})
+    return res
+
+
+@app.post("/api/store/hook")
+async def api_arm_store_hook(request: Request):
+    body = await request.json()
+    snap = await asyncio.to_thread(poll_stores_sync)
+    target_id = body.get("store_id") or snap.get("leader_id")
+    if not target_id:
+        return JSONResponse(status_code=409, content={"error": "Nenhum líder Raft ativo para armar hook."})
+    url = get_store_peers().get(target_id)
+    if not url:
+        return JSONResponse(status_code=404, content={"error": f"Store {target_id} não encontrado."})
+
+    payload = {
+        "action": "set_hook",
+        "hook": body.get("hook", "after_commit_before_reply"),
+        "mode": body.get("mode", "crash"),
+        "pause_ms": int(body.get("pause_ms", 5000)),
+        "replicate_to_n": int(body.get("replicate_to_n", 0)),
+        "trigger_after": int(body.get("trigger_after", 1)),
+    }
+    resp = await asyncio.to_thread(_send_sync_request, f"{url}/admin/fault", json.dumps(payload).encode("utf-8"), 3.0)
+    new_snap = await asyncio.to_thread(poll_stores_sync)
+    msg = f"[{target_id}] 🪝 Hook F2 armado: {payload['hook']} (mode={payload['mode']}, rep_n={payload['replicate_to_n']})"
+    append_dashboard_log(msg, sender=target_id, kw_hint="STORE")
+    await manager.broadcast({"type": "LOG", "node_id": target_id, "message": msg})
+    await manager.broadcast({"type": "STORE_SNAPSHOT", "store": new_snap})
+    return {"status": "ok", "target": target_id, "hook_response": resp, "store": new_snap}
+
+
+@app.post("/api/store/clear-hooks")
+async def api_clear_hooks():
+    for sid, url in get_store_peers().items():
+        try:
+            await asyncio.to_thread(_send_sync_request, f"{url}/admin/fault", json.dumps({"action": "clear_hooks"}).encode("utf-8"), 2.0)
+        except Exception:
+            pass
+    snap = await asyncio.to_thread(poll_stores_sync)
+    await manager.broadcast({"type": "STORE_SNAPSHOT", "store": snap})
+    return {"status": "ok", "store": snap}
+
+
+@app.post("/api/store/test-fencing")
+async def api_test_fencing():
+    snap = await asyncio.to_thread(poll_stores_sync)
+    max_fence = int(snap.get("max_fencing_token", 0))
+    node1_url = resolve_node_url("node1")
+
+    # Garante que exista ao menos um token >= 2 antes de simular escrita atrasada com token antigo
+    if max_fence < 2:
+        for seq_i in range(2 - max_fence):
+            seed_req = f"fencing-seed-{int(time.time() * 1000)}-{seq_i}"
+            await asyncio.to_thread(
+                _send_sync_request,
+                f"{node1_url}/client/request",
+                json.dumps({"resource": "R", "request_id": seed_req, "client_id": "dashboard"}).encode("utf-8"),
+                10.0,
+            )
+        snap = await asyncio.to_thread(poll_stores_sync)
+        max_fence = int(snap.get("max_fencing_token", 2))
+
+    stale_token = max(1, max_fence - 1)
+    req_id = f"stale-f1-{int(time.time() * 1000)}"
+    resp = await asyncio.to_thread(
+        _send_sync_request,
+        f"{node1_url}/client/request",
+        json.dumps(
+            {
+                "resource": "R",
+                "request_id": req_id,
+                "client_id": "fencing-test",
+                "override_fencing_token": stale_token,
+            }
+        ).encode("utf-8"),
+        10.0,
+    )
+    new_snap = await asyncio.to_thread(poll_stores_sync)
+    msg = f"[node1] 🛡️ Teste Fencing F1 (req={req_id}, token={stale_token} < max={max_fence}) -> {resp.get('status')}"
+    append_dashboard_log(msg, sender="node1", kw_hint="FENCING")
+    await manager.broadcast({"type": "LOG", "node_id": "node1", "message": msg})
+    await manager.broadcast({"type": "STORE_SNAPSHOT", "store": new_snap})
+    return {"status": "ok", "stale_token": stale_token, "max_fence": max_fence, "response": resp, "store": new_snap}
+
+
+@app.get("/api/verifier")
+async def api_run_verifier():
+    obs_url = get_observer_url()
+    store_urls = list(get_store_peers().values())
+    report = await asyncio.to_thread(
+        tp3_verifier.collect_and_verify,
+        obs_url,
+        store_urls,
+        0.5,
+        False,
+    )
+    cluster_state["store"]["last_verifier"] = report
+    ev = {"type": "VERIFIER_REPORT", "report": report}
+    await manager.broadcast(ev)
+    record_event(ev)
+    return report
+
+
+# ---------------------------------------------------------------------------
+# Endpoints de Carga e Reset
 # ---------------------------------------------------------------------------
 @app.post("/api/workload/start")
 async def start_workload(request: Request):
@@ -552,14 +931,12 @@ async def start_workload(request: Request):
     scale = int(body.get("scale", current_scale))
     num_reqs = int(body.get("num_requests", 5))
 
-    # Sincroniza a escala se o usuário alterou
     if scale != current_scale:
         current_scale = scale
         await asyncio.to_thread(set_cluster_scale_containers, scale)
         sync_cluster_topology_scale(scale)
 
     nodes = [f"node{i}" for i in range(1, scale + 1)]
-
     workload_tasks.clear()
     workload_status["running"] = True
     workload_status["scenario"] = scenario
@@ -570,41 +947,33 @@ async def start_workload(request: Request):
         workload_status["total"] = len(targets)
         workload_status["message"] = f"Executando passo: {', '.join(targets)}"
         for target in targets:
-            t = asyncio.create_task(run_node_workload(target, f"demo-{target}", 1, 0, 0))
-            workload_tasks.append(t)
-
+            workload_tasks.append(
+                asyncio.create_task(run_node_workload(target, f"demo-{target}-{int(time.time()) % 1000}", 1, 0, 0))
+            )
     elif scenario == "disabled":
-        # Prova de Instrumentação: Desativa a sincronização distribuída nos nós
         await asyncio.to_thread(set_nodes_sync_enabled, nodes, False)
         workload_status["total"] = len(nodes) * num_reqs
         workload_status["message"] = f"⚠️ Prova de Instrumentação (Sync OFF, {len(nodes)} nós, {num_reqs} reqs/nó)"
         for n in nodes:
-            t = asyncio.create_task(run_node_workload(n, f"disabled-{n}", num_reqs, 0.0, 0.0))
-            workload_tasks.append(t)
-
+            workload_tasks.append(asyncio.create_task(run_node_workload(n, f"disabled-{n}", num_reqs, 0.0, 0.0)))
     elif scenario == "contention":
         workload_status["total"] = len(nodes) * num_reqs
         workload_status["message"] = f"Alta Contenção ({len(nodes)} nós, {num_reqs} reqs/nó, sleep=0s)"
         for n in nodes:
-            t = asyncio.create_task(run_node_workload(n, f"contention-{n}", num_reqs, 0.0, 0.05))
-            workload_tasks.append(t)
-
+            workload_tasks.append(asyncio.create_task(run_node_workload(n, f"contention-{n}", num_reqs, 0.0, 0.05)))
     elif scenario == "skewed":
         workload_status["total"] = len(nodes) * num_reqs
-        workload_status["message"] = f"Carga Desigual / Localidade ({len(nodes)} nós, nós 1 e 2 prioritários)"
+        workload_status["message"] = f"Carga Desigual / Localidade ({len(nodes)} nós)"
         for n in nodes:
             if n in ["node1", "node2"]:
-                t = asyncio.create_task(run_node_workload(n, f"skewed-{n}", num_reqs, 0.1, 0.3))
+                workload_tasks.append(asyncio.create_task(run_node_workload(n, f"skewed-{n}", num_reqs, 0.1, 0.3)))
             else:
-                t = asyncio.create_task(run_node_workload(n, f"skewed-{n}", num_reqs, 2.0, 4.0))
-            workload_tasks.append(t)
-
-    else:  # "normal"
+                workload_tasks.append(asyncio.create_task(run_node_workload(n, f"skewed-{n}", num_reqs, 2.0, 4.0)))
+    else:
         workload_status["total"] = len(nodes) * num_reqs
         workload_status["message"] = f"Carga Normal ({len(nodes)} nós, {num_reqs} reqs/nó, sleep=1–5s)"
         for n in nodes:
-            t = asyncio.create_task(run_node_workload(n, f"normal-{n}", num_reqs, 1.0, 5.0))
-            workload_tasks.append(t)
+            workload_tasks.append(asyncio.create_task(run_node_workload(n, f"normal-{n}", num_reqs, 1.0, 5.0)))
 
     await manager.broadcast({"type": "WORKLOAD_START", "status": workload_status})
 
@@ -615,7 +984,6 @@ async def start_workload(request: Request):
             pass
         finally:
             if scenario == "disabled":
-                # Sempre restaura a sincronização distribuída ao término da prova
                 await asyncio.to_thread(set_nodes_sync_enabled, nodes, True)
             workload_status["running"] = False
             workload_status["message"] = f"Teste '{scenario}' finalizado."
@@ -631,7 +999,6 @@ async def stop_workload():
     for t in workload_tasks:
         t.cancel()
     workload_tasks.clear()
-    # Garante restauração da sincronização caso o teste estivesse em modo disabled
     nodes = [f"node{i}" for i in range(1, current_scale + 1)]
     await asyncio.to_thread(set_nodes_sync_enabled, nodes, True)
     workload_status["message"] = "Teste abortado pelo usuário."
@@ -647,31 +1014,32 @@ async def get_workload_status():
 @app.post("/api/reset")
 async def reset_metrics():
     global cluster_state
-    # Restaura sincronização e estado inicial nos nós ativos
     active_nodes = [f"node{i}" for i in range(1, current_scale + 1)]
     await asyncio.to_thread(set_nodes_sync_enabled, active_nodes, True)
     await asyncio.to_thread(reset_nodes_and_observer, current_scale)
+    await asyncio.to_thread(reset_all_stores)
+    await asyncio.sleep(0.3)
+    await asyncio.to_thread(poll_stores_sync)
 
     cluster_state["metrics"] = {
         "total_messages": 0,
         "cs_entries": 0,
         "overlap_count": 0,
-        "node_wait_times": {}
+        "node_wait_times": {},
     }
     cluster_state["recent_logs"] = []
     cluster_state["recent_timeline"] = []
     cluster_state["topology"]["next_queues"] = {}
     cluster_state["topology"]["in_cs"] = []
     cluster_state["topology"]["token_holder"] = "node1"
-    cluster_state["topology"]["edges"] = {
-        f"node{i}": "node1" for i in range(2, current_scale + 1)
-    }
+    cluster_state["topology"]["edges"] = {f"node{i}": "node1" for i in range(2, current_scale + 1)}
+    cluster_state["store"]["last_verifier"] = None
     await manager.broadcast({"type": "RESET", "state": cluster_state})
     return {"status": "ok", "state": cluster_state}
 
 
 # ---------------------------------------------------------------------------
-# Endpoints de Gravação, Exportação e Replay de Sessões
+# Endpoints de Gravação e Replay
 # ---------------------------------------------------------------------------
 @app.post("/replay/start-recording")
 async def start_recording(request: Request):
@@ -685,7 +1053,7 @@ async def start_recording(request: Request):
     recording_meta = {
         "name": name,
         "started_at": datetime.now().astimezone().isoformat(),
-        "initial_state": json.loads(json.dumps(cluster_state))
+        "initial_state": json.loads(json.dumps(cluster_state)),
     }
     recording_buffer = []
     is_recording = True
@@ -706,16 +1074,16 @@ async def stop_recording():
         "stopped_at": datetime.now().astimezone().isoformat(),
         "events_count": len(recording_buffer),
         "initial_state": recording_meta.get("initial_state", {}),
-        "events": recording_buffer
+        "events": recording_buffer,
     }
     path = f"{SESSIONS_DIR}/{session_id}.json"
     with open(path, "w", encoding="utf-8") as f:
         json.dump(session_data, f, indent=2, ensure_ascii=False)
     return {
-        "status": f"Sessão salva com sucesso!",
+        "status": "Sessão salva com sucesso!",
         "session_id": session_id,
         "name": session_data["name"],
-        "events": len(recording_buffer)
+        "events": len(recording_buffer),
     }
 
 
@@ -730,19 +1098,16 @@ async def list_sessions():
                 with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     if isinstance(data, dict) and "events" in data:
-                        sessions.append({
-                            "id": sid,
-                            "name": data.get("name", sid),
-                            "date": data.get("started_at", ""),
-                            "events_count": data.get("events_count", len(data["events"]))
-                        })
+                        sessions.append(
+                            {
+                                "id": sid,
+                                "name": data.get("name", sid),
+                                "date": data.get("started_at", ""),
+                                "events_count": data.get("events_count", len(data["events"])),
+                            }
+                        )
                     elif isinstance(data, list):
-                        sessions.append({
-                            "id": sid,
-                            "name": sid,
-                            "date": "",
-                            "events_count": len(data)
-                        })
+                        sessions.append({"id": sid, "name": sid, "date": "", "events_count": len(data)})
             except Exception:
                 sessions.append({"id": sid, "name": sid, "date": "", "events_count": 0})
     return {"sessions": sessions}
@@ -779,5 +1144,6 @@ async def upload_session(request: Request):
 
 if __name__ == "__main__":
     import uvicorn
+
     port = int(os.environ.get("PORT", "8080"))
     uvicorn.run(app, host="0.0.0.0", port=port)

@@ -1,0 +1,3 @@
+experiment,family,repetition,seed,num_requests,wall_time_s,downtime_ms,recovery_time_ms,reintegration_catchup_ms,initial_term,final_term,r_counter,committed,applied_once,applied_multiple,not_applied,unknown,lost_confirmed_count,overlap_events,replicas_converged,latency_p50_ms,latency_p95_ms,total_retries,dedup_hits,fencing_rejections,log_conflicts_resolved,passed
+baseline_no_fault,F2,1,52,50,5.24,0.0,0.0,0.0,1,1,50,50,50,0,0,0,0,0,True,16.25,51.46,0,0,0,0,True
+baseline_no_fault,F2,2,62,50,5.23,0.0,0.0,0.0,1,1,50,50,50,0,0,0,0,0,True,15.83,46.15,0,0,0,0,True
