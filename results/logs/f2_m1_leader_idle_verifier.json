@@ -22,8 +22,8 @@
     "total_attempts": 50,
     "total_retries": 0,
     "client_dedup_hits": 0,
-    "latency_p50_ms": 13.23,
-    "latency_p95_ms": 3768.54
+    "latency_p50_ms": 22.81,
+    "latency_p95_ms": 62.93
   },
   "classification_counts": {
     "applied_once": 50,
@@ -106,9 +106,9 @@
   "replicas": {
     "store1": {
       "role": "FOLLOWER",
-      "term": 2,
-      "commit_index": 52,
-      "last_applied": 52,
+      "term": 4,
+      "commit_index": 53,
+      "last_applied": 53,
       "counter": 50,
       "history_len": 50,
       "duplicate_request_ids": [],
@@ -120,9 +120,9 @@
     },
     "store2": {
       "role": "LEADER",
-      "term": 2,
-      "commit_index": 52,
-      "last_applied": 52,
+      "term": 4,
+      "commit_index": 53,
+      "last_applied": 53,
       "counter": 50,
       "history_len": 50,
       "duplicate_request_ids": [],
@@ -134,9 +134,9 @@
     },
     "store3": {
       "role": "FOLLOWER",
-      "term": 2,
-      "commit_index": 52,
-      "last_applied": 52,
+      "term": 4,
+      "commit_index": 53,
+      "last_applied": 53,
       "counter": 50,
       "history_len": 50,
       "duplicate_request_ids": [],

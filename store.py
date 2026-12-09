@@ -671,16 +671,26 @@ class RaftStoreNode:
             "last_log_index": last_idx,
             "last_log_term": last_term,
         }
-        try:
-            futures = {
-                self.rpc_pool.submit(self._send_rpc, pid, "/raft/request_vote", req_payload): pid
-                for pid in peers
-            }
-        except RuntimeError:
-            return
+        resp_q: queue.Queue = queue.Queue()
+        for pid in peers:
+            def _ask(p=pid):
+                resp_q.put((p, self._send_rpc(p, "/raft/request_vote", req_payload)))
+            threading.Thread(target=_ask, daemon=True).start()
 
-        for fut in as_completed(futures):
-            resp = fut.result()
+        # Nunca bloqueia _election_loop esperando DNS timeout de peer morto:
+        # coleta votos dentro de uma janela curta e preserva jitter de eleição.
+        vote_window_s = min(0.35, self.election_min_s * 0.75)
+        deadline = time.monotonic() + vote_window_s
+        received = 0
+        while received < len(peers):
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                break
+            try:
+                _pid, resp = resp_q.get(timeout=rem)
+            except queue.Empty:
+                break
+            received += 1
             if not resp:
                 continue
             with self.lock:
@@ -690,6 +700,7 @@ class RaftStoreNode:
                 if resp_term > self.current_term:
                     self._become_follower_locked(resp_term)
                     self.last_heartbeat_mono = time.monotonic()
+                    self.election_timeout_s = self._next_election_timeout()
                     return
                 if resp.get("vote_granted"):
                     votes += 1
@@ -698,8 +709,14 @@ class RaftStoreNode:
 
         won = False
         with self.lock:
-            if self.role == "CANDIDATE" and self.current_term == term and votes >= self.majority:
-                won = True
+            if self.role == "CANDIDATE" and self.current_term == term:
+                if votes >= self.majority:
+                    won = True
+                else:
+                    # Reseta timer com novo jitter ao final da tentativa frustrada
+                    # para que sobreviventes não sincronizem em split votes repetidos.
+                    self.last_heartbeat_mono = time.monotonic()
+                    self.election_timeout_s = self._next_election_timeout()
         if won:
             self._become_leader(term)
 

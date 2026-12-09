@@ -9,7 +9,7 @@
   "r_counter": 50,
   "r_history_len": 50,
   "sync_verification": {
-    "total_completed": 55,
+    "total_completed": 51,
     "overlap_events": 0,
     "max_concurrent": 1
   },
@@ -19,11 +19,11 @@
     "unknown_final": 0,
     "stale_fencing": 0,
     "not_applied_final": 0,
-    "total_attempts": 55,
-    "total_retries": 5,
-    "client_dedup_hits": 5,
-    "latency_p50_ms": 12.63,
-    "latency_p95_ms": 14642.31
+    "total_attempts": 51,
+    "total_retries": 1,
+    "client_dedup_hits": 1,
+    "latency_p50_ms": 16.23,
+    "latency_p95_ms": 3382.47
   },
   "classification_counts": {
     "applied_once": 50,
@@ -97,8 +97,8 @@
   "lost_confirmed_count": 0,
   "lost_confirmed": [],
   "store_metrics": {
-    "dedup_hits": 5,
-    "store_dedup_hits_sum": 5,
+    "dedup_hits": 1,
+    "store_dedup_hits_sum": 1,
     "fencing_rejections": 0,
     "log_conflicts_detected": 1,
     "log_conflicts_resolved": 1
@@ -115,8 +115,8 @@
       "integrity_ok": true,
       "dedup_hits": 0,
       "fencing_rejections": 0,
-      "log_conflicts_detected": 1,
-      "log_conflicts_resolved": 1
+      "log_conflicts_detected": 0,
+      "log_conflicts_resolved": 0
     },
     "store2": {
       "role": "LEADER",
@@ -127,7 +127,7 @@
       "history_len": 50,
       "duplicate_request_ids": [],
       "integrity_ok": true,
-      "dedup_hits": 5,
+      "dedup_hits": 1,
       "fencing_rejections": 0,
       "log_conflicts_detected": 0,
       "log_conflicts_resolved": 0
@@ -143,8 +143,8 @@
       "integrity_ok": true,
       "dedup_hits": 0,
       "fencing_rejections": 0,
-      "log_conflicts_detected": 0,
-      "log_conflicts_resolved": 0
+      "log_conflicts_detected": 1,
+      "log_conflicts_resolved": 1
     }
   }
 }

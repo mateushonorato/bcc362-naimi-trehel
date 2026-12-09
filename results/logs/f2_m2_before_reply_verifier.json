@@ -1,6 +1,6 @@
 {
   "passed": true,
-  "authoritative_store": "store3",
+  "authoritative_store": "store1",
   "quorum_readable": true,
   "alive_replicas": 3,
   "total_cluster_replicas": 3,
@@ -9,7 +9,7 @@
   "r_counter": 50,
   "r_history_len": 50,
   "sync_verification": {
-    "total_completed": 55,
+    "total_completed": 51,
     "overlap_events": 0,
     "max_concurrent": 1
   },
@@ -19,11 +19,11 @@
     "unknown_final": 0,
     "stale_fencing": 0,
     "not_applied_final": 0,
-    "total_attempts": 55,
-    "total_retries": 5,
-    "client_dedup_hits": 6,
-    "latency_p50_ms": 15.03,
-    "latency_p95_ms": 14650.43
+    "total_attempts": 51,
+    "total_retries": 1,
+    "client_dedup_hits": 1,
+    "latency_p50_ms": 14.22,
+    "latency_p95_ms": 3362.2
   },
   "classification_counts": {
     "applied_once": 50,
@@ -97,32 +97,32 @@
   "lost_confirmed_count": 0,
   "lost_confirmed": [],
   "store_metrics": {
-    "dedup_hits": 6,
-    "store_dedup_hits_sum": 6,
+    "dedup_hits": 1,
+    "store_dedup_hits_sum": 1,
     "fencing_rejections": 0,
     "log_conflicts_detected": 0,
     "log_conflicts_resolved": 0
   },
   "replicas": {
     "store1": {
-      "role": "FOLLOWER",
-      "term": 2,
-      "commit_index": 52,
-      "last_applied": 52,
+      "role": "LEADER",
+      "term": 4,
+      "commit_index": 53,
+      "last_applied": 53,
       "counter": 50,
       "history_len": 50,
       "duplicate_request_ids": [],
       "integrity_ok": true,
-      "dedup_hits": 0,
+      "dedup_hits": 1,
       "fencing_rejections": 0,
       "log_conflicts_detected": 0,
       "log_conflicts_resolved": 0
     },
     "store2": {
       "role": "FOLLOWER",
-      "term": 2,
-      "commit_index": 52,
-      "last_applied": 52,
+      "term": 4,
+      "commit_index": 53,
+      "last_applied": 53,
       "counter": 50,
       "history_len": 50,
       "duplicate_request_ids": [],
@@ -133,15 +133,15 @@
       "log_conflicts_resolved": 0
     },
     "store3": {
-      "role": "LEADER",
-      "term": 2,
-      "commit_index": 52,
-      "last_applied": 52,
+      "role": "FOLLOWER",
+      "term": 4,
+      "commit_index": 53,
+      "last_applied": 53,
       "counter": 50,
       "history_len": 50,
       "duplicate_request_ids": [],
       "integrity_ok": true,
-      "dedup_hits": 6,
+      "dedup_hits": 0,
       "fencing_rejections": 0,
       "log_conflicts_detected": 0,
       "log_conflicts_resolved": 0

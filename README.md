@@ -1,534 +1,340 @@
-# BCC362 — TP2: Sincronização em Sistemas Distribuídos (Cluster Sync)
+# BCC362 — TP3: Replicação e Tolerância a Falhas em Sistemas Distribuídos (Cluster Sync + Cluster Store Raft)
 
 **Disciplina:** BCC362 — Sistemas Distribuídos (UFOP)  
 **Professor:** Joubert Lima  
-**Equipe:** Kevin e Mateus  
-**Opção Escolhida:** Trilha A — A7: Algoritmo de Naimi–Tréhel (Exclusão Mútua por Token e Árvore Lógica Dinâmica com Reversão de Caminhos)
+**Equipe:** Kevin, Mateus e Crescêncio  
+**Branch do TP3:** `tp3` *(a branch `main` preserva intacto o código e relatório originais do TP2)*  
+**Opção Escolhida:**
+- **Cluster Sync (herdado do TP2):** Trilha A — A7: Algoritmo de **Naimi–Tréhel** (1996)
+- **Cluster Store (TP3):** Trilha A — A4: **Consenso Raft** aplicado ao Cluster Store (3 réplicas padrão, com overlay para 5 réplicas)
+- **Família de Falhas Experimentada:** **F2 — Elemento do Cluster Store** (Momentos 1, 2 e 3 completos, distinguindo líder vs. seguidor, reintegração e perda de quórum), acompanhada de demonstração prática de proteção via **Fencing Tokens** para a Família **F1** e análise teórica comparativa das limitações de F1.
 
 ---
 
-## 1. Visão Geral do Projeto
+## 1. Visão Geral e Continuidade TP2 → TP3
 
-Este projeto implementa uma solução distribuída para coordenar acessos concorrentes de escrita a um recurso compartilhado hipotético $R$ no cenário **Cluster Sync**. A arquitetura é modular, conteinerizada e projetada para escalar entre topologias de **5 e 10 nós**, composta por:
+No **TP2**, o sistema sincronizava acessos concorrentes de clientes a um recurso $R$ simulado por `sleep(0.2..1.0)`. No **TP3**, mantemos integralmente os **clientes (`client1..5/10`)**, o **Cluster Sync (`node1..5/10`)** e o **Observador Passivo (`observer`)**, e substituímos o `sleep` da seção crítica por uma operação real de escrita em um **Cluster Store replicado via Raft (`store1..3/5`)**:
 
-- **Processos do Cluster Sync (`node1` a `node5` ou `node1` a `node10`):** Executam o protocolo distribuído de **Naimi–Tréhel** (1996), mantendo uma árvore lógica dinâmica reorganizada por reversão de caminhos (*path reversal*) e uma fila distribuída de pedidos pendentes (`next_queue`).
-- **Clientes Geradores de Carga (`client1` a `client5` ou `client1` a `client10`):** Cada cliente conhece exclusivamente um nó do Cluster Sync e realiza requisições sequenciais de escrita identificadas unicamente por `request_id` (ex.: `client1-001`).
-- **Processo Observador (`observer`):** Serviço independente de instrumentação que recebe notificações `BEGIN` e `END` de todos os nós ao entrarem e saírem da seção crítica simulada. Ele contabiliza acessos simultâneos e acusa violações de exclusão mútua (`overlap_events`) sem depender de sincronização de relógios físicos entre máquinas distintas.
-- **Automação de Benchmark (`collect_metrics.py`):** Script que orquestra a execução completa dos cenários de teste (local ou nuvem), repetições, variação de sementes pseudoaleatórias, coleta de métricas via REST e exportação estruturada para JSON e CSV.
+```mermaid
+flowchart LR
+    subgraph Clientes
+        C1["client1..5 (10–50 reqs)<br/>request_id = client_id-seq<br/>retry idempotente"]
+    end
 
-### Separação entre Sincronização e Seção Crítica
-No código do nó (`node.py`), a sincronização distribuída é estritamente isolada nas primitivas `acquire(R, request_id)` e `release(R, request_id)`:
-1. O nó recebe a requisição do cliente e serializa a entrada local (`client_entry_lock`).
-2. Executa `acquire(R, request_id)`, emitindo mensagem `Request` pela árvore se não possuir o token e bloqueando até a posse de `has_token == True`.
-3. Notifica `BEGIN` ao observador, registra `ENTER` e simula a permanência na seção crítica do recurso $R$ com um `sleep` aleatório entre $0{,}2\text{ s}$ e $1{,}0\text{ s}$.
-4. A execução da seção crítica é encapsulada em bloco `try ... finally`, garantindo que `release(R, request_id)` seja invocado impreterivelmente.
-5. Notifica `END` ao observador, registra `EXIT` e transfere o token ao próximo solicitante da fila `next_queue` (se houver), retornando `COMMITTED` ao cliente junto com o tempo de espera medido via relógio monotônico (`time.monotonic()`).
+    subgraph "Cluster Sync (TP2 — Naimi–Tréhel)"
+        N1["node1..5<br/>acquire() / release()<br/>Fencing Token monotônico"]
+    end
 
----
+    subgraph "Instrumentação Passiva"
+        OBS["observer :9000<br/>BEGIN/END (overlap=0)<br/>/audit/report"]
+        DASH["dashboard :8080<br/>Árvore Sync + Raft + F2"]
+    end
 
-## 2. Fundamentação Teórica — Algoritmo de Naimi–Tréhel
+    subgraph "Cluster Store (TP3 — Raft A4)"
+        S1["store1 :7001<br/>WAL + meta.json (fsync)"]
+        S2["store2 :7002<br/>WAL + meta.json (fsync)"]
+        S3["store3 :7003<br/>WAL + meta.json (fsync)"]
+        S1 <-->|"RequestVote / AppendEntries"| S2
+        S2 <-->|"RequestVote / AppendEntries"| S3
+        S1 <-->|"RequestVote / AppendEntries"| S3
+    end
 
-### 2.1. Funcionamento e Estado Local
-Na taxonomia de Singhal, o algoritmo pertence à família **baseada em token** (*"entro na seção crítica quando o objeto está comigo"*). Ele aprimora a proposta de Raymond (1989) ao substituir a árvore estática por uma **árvore lógica dinâmica** que se achata continuamente conforme as requisições trafegam.
+    C1 -->|"POST /client/request"| N1
+    N1 -->|"BEGIN / END"| OBS
+    C1 -.->|"ATTEMPT / FINAL"| OBS
+    N1 -->|"POST /store/write<br/>307 redirect -> Leader"| S1
+    N1 -.->|"Telemetria HTTP"| DASH
+    S1 -.->|"Status Raft"| DASH
+    OBS -.->|"Eventos"| DASH
+```
 
-Cada nó $S_i$ mantém quatro variáveis de estado fundamentais protegidas por exclusão mútua local:
-- `father`: ponteiro para o nó que conduz à raiz atual da árvore lógica (`None` se o próprio nó for a raiz detentora ou solicitante).
-- `next_queue`: fila FIFO de nós pendentes que aguardam a transferência do token após a liberação da seção crítica.
-- `requesting`: booleano indicando se o nó solicitou ou está executando a seção crítica.
-- `has_token`: booleano indicando a posse atual da autorização exclusiva.
+### Separação Estrita de Responsabilidades
+1. **Cluster Sync (`node.py` — Naimi–Tréhel):** garante **exclusão mútua distribuída** (no máximo 1 nó Sync dentro da seção crítica a qualquer instante), **ordenação posicional** via `next_queue` FIFO e emissão de um **fencing token** estritamente crescente (`1, 2, 3, ...`) propagado junto à passagem do token. Não armazena nem replica $R$.
+2. **Cluster Store (`store.py` — Raft):** garante **durabilidade, replicação por consenso de maioria e deduplicação atômica** do recurso $R$ (um contador inteiro `counter` acompanhado de um histórico completo `history` identificando cada `request_id`, `client_id`, `sync_node`, `fencing_token`, `term` e `log_index`), tolerando até $\lfloor (N-1)/2 \rfloor$ falhas por queda ou omissão.
 
-Quando um nó solicita o recurso $R$ e `father != None`:
-1. Envia uma mensagem `Request` ao seu `father` atual e define `father = None` (tornando-se a nova raiz da árvore).
-2. Cada nó intermediário que recebe o `Request` o encaminha ao seu respectivo `father` e redireciona seu próprio ponteiro `father` para apontar diretamente para o nó solicitante (**reversão de caminhos**).
-3. Quando a mensagem atinge a raiz detentora do token:
-   - Se ela não estiver em uso nem requisitando $R$, transfere o `Token` diretamente ao solicitante.
-   - Se estiver ocupada na seção crítica, enfileira o solicitante em sua `next_queue`. Ao finalizar (`release`), o portador retira o próximo de `next_queue` e envia o `Token` em um único salto direto.
-
-### 2.2. Atendimento às Quatro Propriedades de Sincronização
-
-| Propriedade | Como a implementação garante |
-| :--- | :--- |
-| **Exclusão Mútua** | Existe **um único token** no sistema, inicializado exclusivamente no `node1`. Apenas o nó com `has_token == True` obtém permissão para avançar em `acquire()`. A reversão de arestas altera apenas ponteiros `father`, sem jamais duplicar o token. |
-| **Ausência de Deadlock** | A estrutura mantida pelos ponteiros `father` e pela fila `next_queue` forma um grafo acíclico direcionado. Como os pedidos caminham estritamente em direção à raiz atual, a espera circular é estruturalmente impossível. |
-| **Ausência de Starvation** | Os nós em espera são encadeados de forma determinística na fila FIFO `next_queue`. Ao liberar a seção crítica (`release`), o detentor é obrigado a transferir o token para a cabeça da fila, impedindo ultrapassagens indefinidas. |
-| **Ordenação** | A ordem de atendimento é **posicional**, estabelecida pela ordem sequencial de chegada das mensagens `Request` à raiz ou subárvore corrente, garantindo justiça posicional sem requerer relógios físicos ou lógicos globais. |
-
-### 2.3. Hipóteses Declaradas
-
-| Hipótese | Implementação no Projeto |
-| :--- | :--- |
-| **Canais FIFO par a par** | Cada nó gerencia uma fila `queue.Queue()` e uma *thread worker* dedicada por destinatário (`send_queues`), assegurando que mensagens entre quaisquer dois nós cheguem rigorosamente na ordem de envio. |
-| **Entrega confiável e sem falhas** | Em conformidade com o escopo do trabalho acadêmico, o sistema assume ausência de partições de rede ou falhas por parada, utilizando transporte HTTP com retentativas automáticas e reconexão. |
-| **Papel do Mutex Local** | Cada nó utiliza `client_entry_lock` para serializar requisições concorrentes de clientes locais e `state_lock` para garantir atomicidade na manipulação do estado (`father`, `next_queue`, `requesting`, `has_token`). **O mutex local protege unicamente a memória do processo e não substitui o protocolo distribuído.** |
-
-### 2.4. Análise de Complexidade e Comparação Teórica
-
-Considere $N$ processos participantes no Cluster Sync:
-
-| Algoritmo | Topologia Lógica | Custo Médio (Mensagens/Entrada) | Pior Caso (Mensagens/Entrada) | Tráfego Ocioso e Gargalos |
-| :--- | :--- | :---: | :---: | :--- |
-| **Naimi–Tréhel** | Árvore dinâmica com reversão de caminhos | $\mathcal{O}(\log N)$ ($H_{N-1} + 1 \approx \ln N + 1$) | $\mathcal{O}(N)$ (cadeia degenerada inicial) | **Zero** tráfego ocioso. A reversão achata a árvore sob disputas concorrentes, mantendo caminhos curtos e distribuindo o tráfego. |
-| **Raymond** | Árvore estática fixa (não rotacionada) | $\mathcal{O}(\log N)$ (se árvore balanceada) | $\mathcal{O}(N)$ (se degenerada em lista) | **Zero** tráfego ocioso. Topologias fixas geram sobrecarga desproporcional sobre nós centrais e raízes fixas. |
-| **Token Ring** | Anel lógico unidirecional | $\mathcal{O}(N)$ (média de $N/2$ saltos) | $\mathcal{O}(N)$ ($N-1$ saltos) | Gera **tráfego constante** mesmo sem requisições (passagem contínua do bastão), impondo alta latência em anéis grandes. |
-
-O custo médio $\mathcal{O}(\log N)$ do Naimi–Tréhel é **amortizado**: ele pressupõe contenção concorrente suficiente para que a reversão de caminhos mantenha a árvore lógica achatada. O **pior caso** $\mathcal{O}(N)$ ocorre quando os pedidos chegam estritamente em sequência a partir do último nó da cadeia — antes que qualquer reversão encurte os caminhos. Nessa configuração inicial, o `father` de cada nó aponta para o anterior em fila única (cadeia linear), e a mensagem `Request` percorre até $N-1$ saltos para atingir o portador do token. À medida que as requisições se sobrepõem temporalmente, cada reversão elimina intermediários desnecessários, fazendo o custo amortizado convergir ao regime logarítmico previsto pelo paper de Naimi, Tréhel e Arnold (1996).
+### Localização do Líder pelo Cliente/Sync
+Cada nó do Sync recebe `STORE_PEERS` (lista de endpoints do Store) e um `STORE_PREFERRED_URL` distribuído entre `store1`, `store2` e `store3` (além de herdar `store_leader_hint` na transferência do token). Ao enviar `POST /store/write` a um seguidor Raft, o seguidor responde **HTTP `307 Temporary Redirect`** contendo `{"status": "NOT_LEADER", "leader_id": ..., "leader_url": ...}`. O nó Sync atualiza seu cache `store_leader_hint` e redireciona imediatamente ao líder. Caso o endpoint contactado esteja inacessível (ex.: queda do líder anterior), o nó Sync aplica um *cooldown* local (`4.0s`) ao endpoint caído e consulta os demais membros do Store até localizar o novo líder eleito.
 
 ---
 
-## 3. Estrutura do Repositório e Dependências
+## 2. Protocolo Raft Implementado (`store.py`) e Garantias de $R$
 
-### Dependências e Versões
-- **Imagem Base:** `python:3.12-alpine` (utiliza apenas bibliotecas padrão: `http.server`, `urllib.request`, `threading`, `queue`, `time`, `json`).
-- **Orquestração:** Docker Engine `>= 24.0` e Docker Compose `v2` / Docker Swarm.
-- **Python do Host:** Python `>= 3.10` (para orquestração de testes via `collect_metrics.py` e geração de figuras com `matplotlib` e `numpy` via `generate_charts.py`).
+O módulo [store.py](file:///home/mateus/dev/sd2/store.py) implementa o consenso Raft (Ongaro & Ousterhout, 2014) sobre HTTP/JSON sem dependências externas:
 
-### Arquivos do Projeto
+- **Persistência Durável (WAL antes dos RPCs):** Cada réplica mantém em `{DATA_DIR}/{STORE_ID}/`:
+  - `meta.json`: `current_term` e `voted_for`, gravados atomicamente via arquivo temporário + `flush()` + `os.fsync()` + `os.replace()`.
+  - `log.jsonl`: log replicado 1-indexado contendo entradas `WRITE` e `NOOP`, persistido com `flush()` + `os.fsync()` antes de responder a `AppendEntries`, iniciar replicação no líder ou confirmar `COMMITTED`. Truncamentos por conflito reescrevem o log atomicamente.
+- **Eleição Segura e Restrição de Log Atualizado (Seção 5.4.1):**
+  - `RequestVote` (`POST /raft/request_vote`) rejeita candidatos com `term < current_term`, garante no máximo 1 voto por termo e exige que o log do candidato seja ao menos tão atualizado quanto o do votante: `(cand_last_term > my_last_term) or (cand_last_term == my_last_term and cand_last_idx >= my_last_idx)`.
+  - Ao vencer a eleição, o novo líder anexa imediatamente uma entrada **`NOOP`** no termo atual (Seção 5.4.2) para estabelecer autoridade e permitir o commit de entradas de termos anteriores já presentes na maioria.
+  - A coleta de votos utiliza fila não-bloqueante com janela limitada (`<= 0.35s`) para que timeouts de DNS/TCP em réplicas caídas nunca sincronizem os timers aleatórios dos sobreviventes.
+- **Replicação por Threads Dedicadas e Resolução de Conflitos:**
+  - O líder mantém uma **thread replicadora dedicada por seguidor** (`_peer_replicator_loop`), eliminando *head-of-line blocking* quando uma réplica secundária está caída.
+  - `AppendEntries` (`POST /raft/append_entries`) implementa *fast backup* (`conflict_index`, `conflict_term`), truncando entradas conflitantes não-commitadas (`TRUNCATE_CONFLICT`) quando uma réplica antiga com entradas órfãs se reintegra.
+  - `commit_index` só avança no líder para entradas do `current_term` replicadas em $\ge \lfloor N/2 \rfloor + 1$ réplicas.
+- **Máquina de Estados Determinística, Deduplicação Atômica e Fencing:**
+  - `apply_committed()` processa `log[1..commit_index]` em ordem estrita e atualiza `counter`, `history` e `applied_requests`.
+  - **Deduplicação atômica no caminho de atualização de $R$:** se `request_id` já consta em `applied_requests` (tanto no *fast-path* do líder quanto dentro de `apply_committed()`, caso uma entrada reenviada apareça em outro índice/termo), $R$ **não é incrementado novamente**, `dedup_hits` é incrementado e o resultado original é devolvido com `deduplicated=True`.
+  - **Proteção de Fencing:** se um pedido inédito chegar com `fencing_token < max_fencing_token`, é rejeitado com **HTTP `409 STALE_FENCING_TOKEN`** sem alterar $R$. Reenvios idempotentes de um `request_id` já aplicado continuam retornando `COMMITTED (deduplicated=True)`.
+- **Leituras (`GET /store/read?mode=linearizable|local`):**
+  - `linearizable` (padrão): aceito apenas no líder após confirmação de quórum via rodada de `AppendEntries` (*ReadIndex*, Seção 8 do paper).
+  - `local`: retorna o estado local da réplica consultada (incluindo `may_be_stale=true` em seguidores), permitindo observar diferenças de versão/commit em réplicas defasadas.
+
+---
+
+## 3. Contrato de `COMMITTED`, `UNKNOWN`, Timers e Hooks F2
+
+### 3.1. Contrato de Confirmação
+- **`COMMITTED` (HTTP 200):** Somente retornado ao nó Sync (e deste ao cliente) após a entrada estar **persistida em disco (`fsync`) no líder e em maioria de réplicas** (`>= 2` de 3 réplicas, ou `>= 3` de 5 réplicas), o `commit_index` ter avançado e a máquina de estados ter aplicado a operação em $R$. **Garantia:** sob o modelo sem falhas bizantinas e com no máximo $\lfloor(N-1)/2\rfloor$ falhas simultâneas, uma operação `COMMITTED` **nunca desaparece** após troca de líder ou reintegração.
+- **`UNKNOWN` (HTTP 503/504 ou timeout TCP/HTTP):** Ocorre quando o líder cai durante o processamento, há perda de quórum ou a resposta se perde. Indica **resultado indeterminado** — a operação pode não ter sido gravada (ex.: crash pré-WAL em M2a) ou já ter sido commitada pela maioria (ex.: crash pós-commit/pré-ACK em M2b). O cliente preserva o mesmo `request_id` e reenvia com *backoff* exponencial; a deduplicação atômica no Store garante semântica *at-most-once* / *effectively-once*.
+
+### 3.2. Temporizadores Declarados e Limitações
+
+| Parâmetro | Valor Padrão | Papel no Sistema | Limitação Declarada |
+| :--- | :---: | :--- | :--- |
+| `HEARTBEAT_INTERVAL_MS` | `120 ms` | Intervalo de heartbeats `AppendEntries` do líder | Valores muito baixos aumentam tráfego ocioso; valores altos atrasam detecção de reintegração |
+| `ELECTION_TIMEOUT_MIN_MS` / `MAX_MS` | `450–900 ms` | Janela aleatória para disparo de `RequestVote` | Deve ser $> 3 \times \text{HEARTBEAT}$ para evitar eleições espúrias sob jitter de rede (ex.: VXLAN na nuvem) |
+| `RPC_TIMEOUT_MS` | `300 ms` | Timeout de cada chamada RPC interna do Raft | Em redes com RTT alto pode exigir ajuste proporcional para não descartar votos/ACKs válidos |
+| `STORE_COMMIT_TIMEOUT_S` | `4.0 s` | Prazo máximo no líder para confirmar maioria | Em perda de quórum, libera o handler retornando `503 UNKNOWN` antes de prender indefinidamente o Sync |
+| `STORE_WRITE_TIMEOUT` | `4.5 s` | Orçamento do nó Sync para escrever no Store | Garante que o nó Sync sempre execute `release()` no `finally` mesmo com Store indisponível |
+| `CLIENT_TIMEOUT` | `8.0 s` | Timeout HTTP por tentativa do cliente | Permite detectar resposta lenta/perdida e disparar reenvios com o mesmo `request_id` |
+| `CLIENT_MAX_RETRIES` | `12` (`14` no benchmark) | Máximo de reenvios idempotentes por pedido | Se uma indisponibilidade ultrapassar toda a janela de backoff (~25s), o pedido encerra como `UNKNOWN` |
+
+> **Nota sobre Detecção de Falhas e Omissão:** O Raft detecta inatividade do líder exclusivamente pela ausência de `AppendEntries` dentro do `election_timeout`. Como o timeout não prova que um processo antigo realmente parou (ex.: pausa de GC ou partição isolando o antigo líder), o **contrato de quórum** do Raft impede o antigo líder isolado de commitar novas escritas (ele não obtém maioria de `match_index`), e o **fencing token** bloqueia escritas atrasadas na camada de aplicação.
+
+### 3.3. Documentação dos Hooks de Falha Controlada (`POST /admin/fault`)
+
+Para observar momentos curtos da **Família F2** de forma reproduzível, `store.py` expõe hooks controlados via `POST /admin/fault`:
+
+| Hook | Momento F2 | Modos Suportados | Efeito Observado |
+| :--- | :--- | :--- | :--- |
+| `after_receive_before_append` | **M2a:** Após receber `POST /store/write` no líder, **antes** de gravar no WAL | `crash` (`os._exit(1)`) ou `pause` (`pause_ms`) | Líder morre antes de persistir; cliente recebe `UNKNOWN` e reenvia ao novo líder, que aplica a operação pela 1ª vez (`dedup=0`). |
+| `after_commit_before_reply` | **M2b:** Após commitar em maioria e aplicar em $R$, **antes** de enviar HTTP 200 | `crash` (`os._exit(1)`) ou `pause` (`pause_ms`) | Resposta perdida! Novo líder já herda a operação commitada; reenvio do cliente aciona **deduplicação atômica (`dedup=1`)** sem incrementar $R$ novamente. |
+| `during_replication` (`replicate_to_n=0`) | **M3a:** Líder grava apenas no próprio WAL e cai **antes** de replicar | `crash` (`os._exit(1)`) ou `pause` | Entrada órfã fica só no líder antigo; novo líder comita `NOOP` + escritas no novo termo; na reintegração o antigo líder detecta e **trunca o conflito de log**. |
+| `during_replication` (`replicate_to_n=1`) | **M3b:** Líder grava no WAL, replica para **1 seguidor** e cai | `crash` (`os._exit(1)`) ou `pause` | Pela restrição da Seção 5.4.1, apenas o seguidor atualizado vence a eleição, commita via `NOOP` (Seção 5.4.2) e deduplica o retry do cliente. |
+| `set_omission` | Falha por omissão de rede | `drop_peers`, `drop_rate` | Descarta envios RPC seletivos/probabilísticos entre réplicas Raft para simular omissões de canal. |
+| `crash` / `reset` | Queda imediata / Limpeza | `os._exit(1)` / limpa disco | Simula crash-stop imediato (M1 ou perda de quórum) ou reinicializa WAL/`meta.json`. |
+
+---
+
+## 4. Análise da Família Não Escolhida (F1 — Cluster Sync) e Validação de Fencing
+
+A família principal experimentada foi **F2 (Cluster Store)**, pois o foco do TP3 é replicação e tolerância a falhas no armazenamento persistente de $R$. Caso uma falha de queda atingisse diretamente um elemento do **Cluster Sync (F1 — Naimi–Tréhel)** sem extensões de recuperação:
+
+1. **Momento 1 (Sem pedido pendente):** se o nó caído não for o portador do token e não estiver no caminho `father` de outros nós, o restante do Sync continua operando; porém, qualquer nó cujo ponteiro `father` aponte para o nó caído terá sua cadeia de `REQUEST` bloqueada até reconstrução da árvore.
+2. **Momento 2 (Com pedido aguardando autorização):** o `REQUEST` em trânsito ou na `next_queue` do nó caído é perdido; sem protocolo de eleição/regeneração de token e reconstrução de árvore acíclica, os demais nós permanecem bloqueados (**bloqueio seguro** preservando exclusão mútua, em vez de violar *safety*).
+3. **Momento 3 (Durante a seção crítica acessando o Store):** se o portador do token cair dentro da SC, o token único do Naimi–Tréhel se perde (exigindo algoritmo de detecção + regeneração de token único com nova época). Além disso, se um nó Sync sofrer apenas uma **pausa longa (timeout falso)** enquanto outro processo recebe um novo token, uma **escrita atrasada** do processo antigo poderia corromper $R$.
+
+Para mitigar o risco do Momento 3 de F1, o projeto implementa **proteção explícita por Fencing Token monotônico**: cada entrada na SC recebe um `fencing_token` crescente; no experimento `f1_fencing_validation` (e no botão **"🛡️ Testar Fencing F1"** do Dashboard), demonstramos que uma escrita atrasada tentando usar `fencing_token = 1` após o Store já ter registrado `max_fencing_token = 3` é imediatamente bloqueada com **HTTP `409 STALE_FENCING_TOKEN`**, mantendo $R$ íntegro.
+
+---
+
+## 5. Dependências, Versões Fixadas e Estrutura do Repositório
+
+### Dependências e Versões Verificadas
+- **Runtime dos Contêineres:** `python:3.12-alpine` (`Python 3.12.16`, utilizando exclusivamente bibliotecas padrão: `http.server`, `http.client`, `urllib`, `threading`, `queue`, `socket`, `signal`, `json`, `os`, `time`, `concurrent.futures`).
+- **Dashboard Web (`dashboard/Dockerfile`):** `fastapi 0.166.0`, `uvicorn 0.56.0`, `websockets 17.4`, `docker-cli`, `docker-cli-compose`.
+- **Host / Orquestração e Gráficos:** `Python 3.14.10`, `Docker 29.10.1`, `Docker Compose 5.8.1`, `matplotlib 3.11.2`, `numpy 2.5.5`.
+
+### Arquivos do Projeto (Branch `tp3`)
 ```text
 .
-├── client.py                       # Gerador de carga dos clientes (pedidos sequenciais com sleep parametrizável)
-├── node.py                         # Nó do Cluster Sync (Naimi-Tréhel, canais FIFO e telemetria de espera)
-├── observer.py                     # Verificador passivo de exclusão mútua (eventos BEGIN/END e endpoint /stats)
-├── collect_metrics.py              # Script de automação para execução, repetições e coleta estruturada de métricas
-├── generate_charts.py              # Atalho de execução na raiz para geração dos gráficos de desempenho
-├── results/                        # Diretório de métricas, gráficos e dados experimentais consolidados
-│   ├── generate_charts.py          # Script gerador de figuras e gráficos científicos em alta resolução (300 DPI)
-│   ├── metrics_results_local.csv   # Tabela CSV consolidada das execuções locais (Compose)
-│   ├── metrics_results_local.json  # Base JSON completa com telemetria detalhada (Local)
-│   ├── metrics_results_swarm.csv   # Tabela CSV consolidada das execuções em nuvem (OCI Swarm)
-│   ├── metrics_results_swarm.json  # Base JSON completa com telemetria detalhada (Nuvem)
-│   └── charts/                     # Gráficos de validação teórica e comparativos cruzados
-│       ├── 01_complexidade_mensagens.png       # Cota Harmônica O(log N) vs. medições empíricas locais
-│       ├── 02_espera_fila_fifo.png             # Previsão determinística FIFO (N-1)*mu_CS vs. espera medida
-│       ├── 03_efeito_localidade.png            # Economia de mensagens por reuso local do token (Carga Desigual)
-│       └── 04_overhead_rede_local_vs_nuvem.png # Comparativo de latência de espera: Local vs. Nuvem OCI
-├── Dockerfile                      # Definição da imagem leve baseada em python:3.12-alpine
-├── dashboard/                      # Dashboard Web em tempo real
-│   ├── server.py                   # Servidor FastAPI com WebSockets (/ws) e streaming de eventos (/event)
-│   ├── Dockerfile                  # Container do dashboard com FastAPI, Uvicorn e WebSockets
-│   ├── screenshot.png              # Captura de tela da interface web do dashboard
-│   ├── sessions/                   # Diretório para armazenamento e replay de sessões gravadas
-│   └── static/                     # Interface gráfica (index.html, style.css, Mermaid.js e Chart.js)
-├── docker-compose.dashboard.yml    # Orquestração do dashboard para Docker Compose local
-├── docker-compose.yml              # Orquestração local base com 5 nós, 5 clientes e 1 observador
-├── docker-compose.ten-nodes.yml    # Extensão Compose para escala de 10 nós (adiciona node6..10 e client6..10)
-├── docker-compose.unequal.yml      # Override Compose de carga desigual (redefine client1 para intervalo 0.1 a 0.3s)
-├── docker-stack.dashboard.yml      # Orquestração do dashboard para Docker Swarm na nuvem
-├── docker-stack.yml                # Orquestração Swarm base com 5 nós distribuídos em 3 VMs (Oracle Cloud)
-├── docker-stack.ten-nodes.yml      # Extensão Swarm para escala de 10 nós (distribuição simétrica 7/7/7)
-├── docker-stack.unequal.yml        # Override Swarm de carga desigual (redefine client1 para intervalo 0.1 a 0.3s)
-└── README.md                       # Documentação completa e relatório de experimentos
+├── store.py                        # Réplica Raft do Cluster Store (eleição, WAL+fsync, R, dedup, fencing, hooks F2)
+├── node.py                         # Nó do Cluster Sync (Naimi–Tréhel + cliente Store com redirect 307 e fencing)
+├── client.py                       # Gerador de carga com preservação de request_id, retries, p50/p95 e auditoria
+├── observer.py                     # Verificador passivo de exclusão mútua (BEGIN/END) e consolidador /audit/report
+├── verifier.py                     # Verificador oficial das 4 classes, perdas confirmadas e convergência de réplicas
+├── collect_metrics_tp3.py          # Orquestrador de benchmarks (9 cenários × 3 repetições, logs e CSV/JSON)
+├── tests/test_raft.py              # Suíte de testes unitários e de integração local Raft + Verificador
+├── dashboard/                      # Dashboard Web em tempo real (Sync Naimi–Tréhel + Store Raft + Controles F2/F1)
+├── results/
+│   ├── generate_charts_tp3.py      # Script gerador dos 4 gráficos científicos em 300 DPI
+│   ├── metrics_tp3_local.csv       # Tabela CSV consolidada das 25 rodadas experimentais
+│   ├── metrics_tp3_local.json      # Base JSON completa com detalhamento por réplica e verificador
+│   ├── logs/                       # Logs selecionados e relatórios do verificador por cenário
+│   └── charts/                     # Gráficos PNG de análise (latência, recuperação, dedup, classificação)
+├── Dockerfile                      # Imagem unificada dos serviços de aplicação (store, node, client, observer)
+├── docker-compose.yml              # Orquestração base: 3 Stores Raft + 5 Nós Sync + 5 Clientes + Observer
+├── docker-compose.five-stores.yml  # Overlay opcional para 5 réplicas Raft no Cluster Store (tolera 2 falhas)
+├── docker-compose.ten-nodes.yml    # Overlay opcional para 10 nós Sync + 10 clientes
+├── docker-compose.unequal.yml      # Overlay de carga desigual (client1 em rajada)
+├── docker-compose.dashboard.yml    # Orquestração do Dashboard Web conectado à rede tp3-net
+├── docker-stack.yml                # Stack Docker Swarm (3 VMs OCI: store1/2/3 distribuídos entre vm1/vm2/vm3)
+├── docker-stack.ten-nodes.yml      # Extensão Swarm para 10 nós Sync
+├── docker-stack.unequal.yml        # Override Swarm de carga desigual
+├── docker-stack.dashboard.yml      # Stack Swarm do Dashboard Web
+├── SLIDES_OUTLINE.md               # Roteiro completo dos 13 slides + script da demonstração de 8 minutos
+└── README.md                       # Documentação completa do TP3
 ```
 
 ---
 
-## 4. Parâmetros e Variáveis de Ambiente
+## 6. Instalação, Execução e Reprodução
 
-As configurações dos serviços podem ser ajustadas via variáveis de ambiente no Compose, Stack ou através do `collect_metrics.py`. Todos os clientes e nós utilizam a mesma interface padrão:
-
-| Variável | Serviço | Padrão | Descrição |
-| :--- | :---: | :---: | :--- |
-| `NODE_ID` | `node` | `node1` | Identificador único do nó no cluster (`node1` a `node10`). |
-| `INITIAL_FATHER` | `node` | `""` | Ponteiro `father` inicial (`""` na raiz inicial `node1`, `"node1"` nos demais nós). |
-| `HAS_TOKEN` | `node` | `"false"` | Define se o nó detém o token no início (`"true"` unicamente no `node1`). |
-| `SYNC_ENABLED` | `node` | `"true"` | Quando `"false"`, desativa a sincronização distribuída para atestar a sensibilidade do observador. |
-| `CS_MIN_SLEEP` / `CS_MAX_SLEEP` | `node` | `0.2` / `1.0` | Duração da permanência simulada na seção crítica (em segundos). |
-| `CLIENT_ID` | `client` | `client1` | Identificador único do cliente gerador de carga. |
-| `TARGET_URL` | `client` | `http://node1:8000` | Endereço HTTP do nó associado ao cliente. |
-| `NUM_REQUESTS` | `client` | `10` | Quantidade de requisições sequenciais de escrita ($10$ a $50$). |
-| `CLIENT_MIN_SLEEP` / `CLIENT_MAX_SLEEP` | `client` | `1.0` / `5.0` | Intervalo de espera aleatório entre requisições sucessivas dos clientes. |
-| `RANDOM_SEED` | `client` | `42` | Semente pseudoaleatória para reprodutibilidade das durações e intervalos. |
-| `CLIENT_TIMEOUT` | `client` | `300.0` | Timeout máximo (em segundos) de espera pela resposta HTTP `COMMITTED`. |
-
----
-
-## 5. Execução Local (Docker Compose)
-
-O projeto utiliza o recurso nativo de **composição de arquivos** (`-f`) do Docker Compose:
-
-### 5.1. Construir e Iniciar Manualmente
-
-**Cenário padrão (5 nós):**
+### 6.1. Testes Unitários e de Integração (Sem Docker)
 ```bash
-docker compose up --build
+python3 -m unittest discover -s tests -v
 ```
 
-**Cenário de escala (10 nós — composição):**
+### 6.2. Build e Execução Local (Docker Compose)
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.ten-nodes.yml up --build
-```
+# Build das imagens
+docker compose build
+docker compose -f docker-compose.dashboard.yml build
 
-**Cenário de carga desigual (5 nós — override):**
-```bash
-docker compose -f docker-compose.yml -f docker-compose.unequal.yml up
-```
-
-**Cenário de escala com carga desigual (10 nós — composição tripla):**
-```bash
-docker compose -f docker-compose.yml -f docker-compose.ten-nodes.yml -f docker-compose.unequal.yml up
-```
-
-### 5.2. Inspecionar Métricas e Estado em Tempo de Execução
-Em outro terminal, consulte o verificador de propriedades no observador e o estado interno dos nós:
-```bash
-# Estatísticas globais do Observador (acessos concluídos e violações de exclusão mútua):
-curl -s http://localhost:9000/stats
-
-# Métricas e estado interno de cada nó (portas 8001 a 8005 ou 8010):
-for port in $(seq 8001 8005); do
-  echo "=== Porta $port ==="
-  curl -s http://localhost:$port/status
-done
-```
-
-### 5.3. Encerrar os Contêineres
-
-Para encerrar e remover todos os contêineres e a rede de forma limpa (válido tanto para 5 quanto para 10 nós ou cargas desiguais, sem precisar listar múltiplos arquivos YAML):
-
-```bash
-docker compose down --remove-orphans
-```
-
-> [!TIP]
-> A flag `--remove-orphans` garante que contêineres instanciados via arquivos de extensão (`node6..10` e `client6..10`) sejam encerrados imediatamente junto com a rede `syncnet`, prevenindo o erro de *active endpoints*. Alternativamente, pode-se especificar os arquivos explicitamente:
-> ```bash
-> docker compose -f docker-compose.yml -f docker-compose.ten-nodes.yml down
-> ```
-
-### 5.4. Dashboard Web em Tempo Real
-
-Interface gráfica desacoplada para monitoramento em tempo real, depuração da topologia lógica e análise determinística do protocolo:
-
-<p align="center">
-  <img src="dashboard/screenshot.png" alt="Painel de Controle Web em Tempo Real — Algoritmo de Naimi–Tréhel" width="900">
-</p>
-
-```bash
-# Inicialização local (Docker Compose):
+# Subir infraestrutura (3 Stores Raft + 5 Nós Sync + Observer) + Dashboard Web
+docker compose up -d observer store1 store2 store3 node1 node2 node3 node4 node5
 docker compose -f docker-compose.dashboard.yml up -d
+# Acesse o Dashboard Web em: http://localhost:8080
 
-# Inicialização no cluster em nuvem (Docker Swarm — VM Manager):
-docker stack deploy -c docker-stack.dashboard.yml tp2
+# (Opcional) Subir execução completa automática com os 5 clientes:
+docker compose up --build
+
+# (Opcional) Escalar o Cluster Store para 5 réplicas Raft (tolera 2 falhas simultâneas):
+docker compose -f docker-compose.yml -f docker-compose.five-stores.yml up -d observer store1 store2 store3 store4 store5 node1 node2 node3 node4 node5
+
+# (Opcional) Escalar Cluster Sync para 10 nós:
+docker compose -f docker-compose.yml -f docker-compose.ten-nodes.yml up --build
+
+# Encerrar e limpar containers + volumes WAL:
+docker compose -f docker-compose.dashboard.yml down
+docker compose down -v --remove-orphans
 ```
 
-- **Topologia Reativa e Fila Distribuída (Mermaid.js):**
-  - Renderização contínua da árvore de busca (`father`) e reversão imediata de caminhos direcionados ao último requerente.
-  - Acompanhamento da fila FIFO distribuída (`next`), indicação visual do portador do token (👑) e do nó em execução na Seção Crítica (⚡).
-- **Orquestrador de Carga & Escala Dinâmica (5 ou 10 Nós):**
-  - Redimensionamento automático do cluster via Docker Socket (`node6..node10`), com detecção autônoma de ambiente (suporta Docker Compose local e Docker Swarm em nuvem).
-  - Emissão assíncrona de requisições concorrentes sem depender de contêineres de clientes dedicados.
-  - Cenários de execução: *Carga Normal* (1–5s), *Alta Contenção* (0s), *Carga Desigual / Localidade* e *Passo a Passo Manual* (disparos unitários ou disputas simultâneas).
-  - *Prova de Instrumentação (Sync OFF):* desativação do mutex nos nós em runtime para forçar sobreposições intencionais na Seção Crítica, validando a detecção passiva de violações (`overlap: true`) com alerta visual.
-- **Player de Replay Quadro a Quadro:**
-  - Inspeção passo a passo com scrubber temporal, seletor de velocidade (`0.5x`, `1.0x`, `2.5x`) e atalhos de teclado (`Espaço` para Play/Pause, `←` e `→` para retroceder/avançar).
-  - Gravação, exportação e importação de sessões (`.json`) para reprodução offline determinística.
-- **Telemetria e Métricas em Tempo Real:**
-  - Gráfico de tráfego de mensagens por segundo (Chart.js), tempos de permanência em SC, latência mediana de espera por nó (heatmap comparativo) e botão de reset unificado.
-
----
-
-## 6. Execução Distribuída na Oracle Cloud (Docker Swarm — 3 VMs)
-
-A implantação em nuvem distribui os contêineres entre **3 máquinas virtuais Ubuntu 24.04/26.04** (1 OCPU e 8 GB de RAM cada) na Oracle Cloud Infrastructure (OCI), utilizando composição nativa de stacks (`-c`):
-
-- **Topologia de 5 nós (`docker-stack.yml`):**
-  - **VM 1 (`vm1` — Manager, 3 contêineres):** `observer`, `node1`, `client1`
-  - **VM 2 (`vm2` — Worker, 4 contêineres):** `node2`, `node3`, `client2`, `client3`
-  - **VM 3 (`vm3` — Worker, 4 contêineres):** `node4`, `node5`, `client4`, `client5`
-
-- **Topologia de 10 nós (`docker-stack.yml` + `docker-stack.ten-nodes.yml` — distribuição simétrica balanceada de 7 contêineres por VM):**
-  - **VM 1 (`vm1` — Manager, 7 contêineres):** `observer`, `node1`, `client1` + `node6`, `node7`, `client6`, `client7`
-  - **VM 2 (`vm2` — Worker, 7 contêineres):** `node2`, `node3`, `client2`, `client3` + `node8`, `client8`, `client9`
-  - **VM 3 (`vm3` — Worker, 7 contêineres):** `node4`, `node5`, `client4`, `client5` + `node9`, `node10`, `client10`
-
-### Passo 1: Configurar Regras de Firewall nas VMs e VCN
-Na Security List da sub-rede da OCI e no firewall interno de cada VM, libere as portas do Swarm e dos serviços:
+### 6.3. Inspeção Manual, Injeção de Falhas e Verificador CLI
 ```bash
-sudo iptables -I INPUT -p tcp -m multiport --dports 2377,7946,8000:9000 -j ACCEPT
-sudo iptables -I INPUT -p udp -m multiport --dports 4789,7946 -j ACCEPT
-sudo netfilter-persistent save 2>/dev/null || true
+# Status individual das réplicas Raft (portas 7001, 7002, 7003)
+for p in 7001 7002 7003; do curl -s http://localhost:$p/store/status; echo ""; done
+
+# Leitura linearizável (requer líder) vs leitura local em qualquer réplica
+curl -s "http://localhost:7001/store/read?mode=linearizable"
+curl -s "http://localhost:7002/store/read?mode=local"
+
+# Executar Verificador Oficial manualmente
+python3 verifier.py --observer http://localhost:9000 --stores http://localhost:7001,http://localhost:7002,http://localhost:7003
 ```
 
-### Passo 2: Inicializar o Cluster Swarm e Rotular Nós
-Na **VM 1 (Manager)**:
+### 6.4. Execução Distribuída na Oracle Cloud (Docker Swarm — 3 VMs)
+O arquivo [docker-stack.yml](file:///home/mateus/dev/sd2/docker-stack.yml) posiciona `store1` na `vm1`, `store2` na `vm2` e `store3` na `vm3`, com volumes persistentes e `restart_policy: condition: none` para testes reais de queda de réplica entre máquinas virtuais distintas:
 ```bash
-docker swarm init --advertise-addr <IP_PRIVADO_VM1>
-```
-Execute o comando `docker swarm join ...` retornado nas **VM 2** e **VM 3**. Em seguida, na **VM 1**, rotule cada máquina:
-```bash
-docker node update --label-add vm=vm1 <HOSTNAME_VM1>
-docker node update --label-add vm=vm2 <HOSTNAME_VM2>
-docker node update --label-add vm=vm3 <HOSTNAME_VM3>
-```
-
-### Passo 3: Construir a Imagem nas 3 VMs
-Em cada máquina virtual, clone o repositório e compile a imagem localmente:
-```bash
+# Em cada uma das 3 VMs:
 docker build -t cluster-sync:latest .
+# Na VM1 (Manager), após construir tp3-dashboard:latest:
+docker stack deploy -c docker-stack.yml tp3
+docker stack deploy -c docker-stack.dashboard.yml tp3
 ```
 
-### Passo 4: Deploy e Acompanhamento
-Na **VM 1 (Manager)**:
+### 6.5. Reproduzir Todos os Experimentos e Gráficos do TP3
 ```bash
-# Para 5 nós:
-docker stack deploy -c docker-stack.yml clustersync
-
-# Para 10 nós (composição):
-docker stack deploy -c docker-stack.yml -c docker-stack.ten-nodes.yml clustersync
-
-# Para carga desigual:
-docker stack deploy -c docker-stack.yml -c docker-stack.unequal.yml clustersync
-```
-Acompanhe os serviços e métricas:
-```bash
-docker stack ps clustersync
-curl -s http://localhost:9000/stats
-```
-Para remover a stack:
-```bash
-docker stack rm clustersync
+python3 collect_metrics_tp3.py --mode local --repetitions 3 --requests 10
+python3 results/generate_charts_tp3.py
 ```
 
 ---
 
-## 7. Roteiro de Experimentos, Automação e Resultados Empíricos
+## 7. Resultados Experimentais e Análise (25 Rodadas Reais)
 
-Para atender rigorosamente aos requisitos da **Seção 7 do TP2**, desenvolvemos um script de automação (`collect_metrics.py`) que executa todos os cenários com repetições sistemáticas, variando sementes pseudoaleatórias e gravando os resultados estruturados em arquivos JSON e CSV.
+Todos os cenários F2 foram executados com **3 repetições independentes** (`seeds = 52, 62, 72`), 5 clientes × 10 pedidos (**50 pedidos por rodada**, intervalo `0.15–0.50 s`), mais a validação explícita de *fencing* F1 (`f1_fencing_validation`, 5 pedidos). Os arquivos completos estão em [metrics_tp3_local.csv](file:///home/mateus/dev/sd2/results/metrics_tp3_local.csv), [metrics_tp3_local.json](file:///home/mateus/dev/sd2/results/metrics_tp3_local.json) e [results/logs/](file:///home/mateus/dev/sd2/results/logs/).
 
-### 7.1. Automação com `collect_metrics.py`
+### 7.1. Resumo Consolidado por Cenário (Médias das Repetições)
 
-O script orquestra o ciclo de vida completo dos contêineres, injeta as variáveis de ambiente necessárias para cada teste, aguarda o encerramento das requisições via polling no endpoint `/stats` do observador, coleta as métricas de latência e tráfego de cada nó (`/status`) e calcula medianas consolidadas:
+| Cenário | Família | Reps | $R$ Final | Aplicado 1x | Duplicado (>1x) | Perdas Conf. | Violações Mutex | Convergência | Downtime Médio (ms) | Recup. Líder (ms) | Catch-up (ms) | p50 (ms) | p95 (ms) | Retries (Total) | Dedup Hits (Total) | Conflitos Log (Total) | Fencing Rej. (Total) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `baseline_no_fault` | Ref | 3 | 50.0 | 50 | **0** | **0** | **0** | **100%** | 0.00 | 0.00 | 0.00 | 14.72 | 56.38 | 0 | 0 | 0 | 0 |
+| `f2_m1_follower_idle` | F2 M1 | 3 | 50.0 | 50 | **0** | **0** | **0** | **100%** | 0.00 | 0.00 | 1709.19 | 16.46 | 1321.20 | 0 | 0 | 0 | 0 |
+| `f2_m1_leader_idle` | F2 M1 | 3 | 50.0 | 50 | **0** | **0** | **0** | **100%** | 817.20 | 817.20 | 1571.52 | 18.95 | 1298.24 | 0 | 0 | 0 | 0 |
+| `f2_m2_before_append` | F2 M2a | 3 | 50.0 | 50 | **0** | **0** | **0** | **100%** | 523.37 | 523.37 | 1535.37 | 17.54 | 3885.39 | 4 | 0 | 0 | 0 |
+| `f2_m2_before_reply` | F2 M2b | 3 | 50.0 | 50 | **0** | **0** | **0** | **100%** | 699.27 | 699.27 | 1892.02 | 14.27 | 3315.13 | 3 | **3** | 0 | 0 |
+| `f2_m3_replication_conflict` | F2 M3a | 3 | 50.0 | 50 | **0** | **0** | **0** | **100%** | 624.57 | 624.57 | 2339.90 | 14.32 | 3398.96 | 3 | 2 | **2** | 0 |
+| `f2_m3_replication_partial` | F2 M3b | 3 | 50.0 | 50 | **0** | **0** | **0** | **100%** | 664.36 | 664.36 | 2396.13 | 13.94 | 3494.16 | 3 | **4** | 0 | 0 |
+| `f2_quorum_loss` | F2 Q | 3 | 50.0 | 50 | **0** | **0** | **0** | **100%** | 6259.16 | 1169.69 | 3422.07 | 13.45 | 7064.04 | 4 | 0 | 0 | 0 |
+| `f1_fencing_validation` | F1 | 1 | 4.0 | 4 | **0** | **0** | **0** | **100%** | 0.00 | 0.00 | 0.00 | 9.79 | 17.77 | 0 | 0 | 0 | **1** |
 
-```text
-usage: collect_metrics.py [-h] [--mode {local,swarm}] [--nodes {5,10,both}]
-                          [--experiments {disabled,normal,high,unequal,all} ...]
-                          [--repetitions REPETITIONS] [--requests REQUESTS]
-                          [--append] [--json-out JSON_OUT] [--csv-out CSV_OUT]
-```
+### 7.2. Tabela Completa das 25 Execuções (`metrics_tp3_local.csv`)
 
-#### Comandos de Execução Rápida
+| Cenário | Rep | Seed | Term (Ini→Fim) | $R$ | 1x / Dup / Lost | Overlap | Conv. | Downtime (ms) | Recup. (ms) | Catch-up (ms) | p50 (ms) | p95 (ms) | Retries | Dedup | Confl. | Fence |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `baseline_no_fault` | 1 | 52 | 1 → 1 | 50 | 50 / 0 / 0 | 0 | True | 0.00 | 0.00 | 0.00 | 14.36 | 60.48 | 0 | 0 | 0 | 0 |
+| `baseline_no_fault` | 2 | 62 | 1 → 1 | 50 | 50 / 0 / 0 | 0 | True | 0.00 | 0.00 | 0.00 | 15.96 | 55.96 | 0 | 0 | 0 | 0 |
+| `baseline_no_fault` | 3 | 72 | 1 → 1 | 50 | 50 / 0 / 0 | 0 | True | 0.00 | 0.00 | 0.00 | 13.85 | 52.71 | 0 | 0 | 0 | 0 |
+| `f2_m1_follower_idle` | 1 | 52 | 1 → 1 | 50 | 50 / 0 / 0 | 0 | True | 0.00 | 0.00 | 1200.49 | 14.71 | 2007.87 | 0 | 0 | 0 | 0 |
+| `f2_m1_follower_idle` | 2 | 62 | 1 → 1 | 50 | 50 / 0 / 0 | 0 | True | 0.00 | 0.00 | 1469.41 | 17.39 | 1903.70 | 0 | 0 | 0 | 0 |
+| `f2_m1_follower_idle` | 3 | 72 | 1 → 5 | 50 | 50 / 0 / 0 | 0 | True | 0.00 | 0.00 | 2457.68 | 17.27 | 52.02 | 0 | 0 | 0 | 0 |
+| `f2_m1_leader_idle` | 1 | 52 | 1 → 4 | 50 | 50 / 0 / 0 | 0 | True | 920.26 | 920.26 | 2479.77 | 22.81 | 62.93 | 0 | 0 | 0 | 0 |
+| `f2_m1_leader_idle` | 2 | 62 | 1 → 2 | 50 | 50 / 0 / 0 | 0 | True | 609.72 | 609.72 | 1581.13 | 18.87 | 2483.88 | 0 | 0 | 0 | 0 |
+| `f2_m1_leader_idle` | 3 | 72 | 1 → 2 | 50 | 50 / 0 / 0 | 0 | True | 921.63 | 921.63 | 653.66 | 15.18 | 1347.91 | 0 | 0 | 0 | 0 |
+| `f2_m2_before_append` | 1 | 52 | 1 → 2 | 50 | 50 / 0 / 0 | 0 | True | 523.09 | 523.09 | 2255.94 | 13.66 | 3350.62 | 1 | 0 | 0 | 0 |
+| `f2_m2_before_append` | 2 | 62 | 1 → 2 | 50 | 50 / 0 / 0 | 0 | True | 625.33 | 625.33 | 1787.86 | 23.66 | 3428.49 | 1 | 0 | 0 | 0 |
+| `f2_m2_before_append` | 3 | 72 | 1 → 2 | 50 | 50 / 0 / 0 | 0 | True | 421.69 | 421.69 | 562.31 | 15.30 | 4877.05 | 2 | 0 | 0 | 0 |
+| `f2_m2_before_reply` | 1 | 52 | 1 → 4 | 50 | 50 / 0 / 0 | 0 | True | 626.91 | 626.91 | 1997.86 | 14.22 | 3362.20 | 1 | 1 | 0 | 0 |
+| `f2_m2_before_reply` | 2 | 62 | 1 → 2 | 50 | 50 / 0 / 0 | 0 | True | 735.72 | 735.72 | 1799.25 | 13.90 | 3372.13 | 1 | 1 | 0 | 0 |
+| `f2_m2_before_reply` | 3 | 72 | 1 → 2 | 50 | 50 / 0 / 0 | 0 | True | 735.19 | 735.19 | 1878.94 | 14.70 | 3211.06 | 1 | 1 | 0 | 0 |
+| `f2_m3_replication_conflict` | 1 | 52 | 1 → 4 | 50 | 50 / 0 / 0 | 0 | True | 625.81 | 625.81 | 2261.11 | 16.23 | 3382.47 | 1 | 1 | 1 | 0 |
+| `f2_m3_replication_conflict` | 2 | 62 | 1 → 2 | 50 | 50 / 0 / 0 | 0 | True | 623.79 | 623.79 | 2376.74 | 13.43 | 3411.57 | 1 | 0 | 1 | 0 |
+| `f2_m3_replication_conflict` | 3 | 72 | 1 → 4 | 50 | 50 / 0 / 0 | 0 | True | 624.12 | 624.12 | 2381.85 | 13.29 | 3402.83 | 1 | 1 | 0 | 0 |
+| `f2_m3_replication_partial` | 1 | 52 | 1 → 4 | 50 | 50 / 0 / 0 | 0 | True | 627.23 | 627.23 | 2160.69 | 13.87 | 3492.29 | 1 | 2 | 0 | 0 |
+| `f2_m3_replication_partial` | 2 | 62 | 1 → 5 | 50 | 50 / 0 / 0 | 0 | True | 832.48 | 832.48 | 2381.23 | 13.79 | 3484.21 | 1 | 1 | 0 | 0 |
+| `f2_m3_replication_partial` | 3 | 72 | 1 → 4 | 50 | 50 / 0 / 0 | 0 | True | 533.38 | 533.38 | 2646.47 | 14.16 | 3505.98 | 1 | 1 | 0 | 0 |
+| `f2_quorum_loss` | 1 | 52 | 1 → 9 | 50 | 50 / 0 / 0 | 0 | True | 6606.41 | 1517.46 | 4272.59 | 12.89 | 7368.63 | 2 | 0 | 0 | 0 |
+| `f2_quorum_loss` | 2 | 62 | 1 → 7 | 50 | 50 / 0 / 0 | 0 | True | 5983.27 | 893.32 | 4002.78 | 13.24 | 7179.21 | 1 | 0 | 0 | 0 |
+| `f2_quorum_loss` | 3 | 72 | 1 → 7 | 50 | 50 / 0 / 0 | 0 | True | 6187.79 | 1098.29 | 1990.83 | 14.22 | 6644.27 | 1 | 0 | 0 | 0 |
+| `f1_fencing_validation` | 1 | 52 | 1 → 1 | 4 | 4 / 0 / 0 *(+1 stale)* | 0 | True | 0.00 | 0.00 | 0.00 | 9.79 | 17.77 | 0 | 0 | 0 | 1 |
 
-- **Executar benchmark completo local (5 e 10 nós, todos os testes, 3 repetições):**
-  ```bash
-  python3 collect_metrics.py --mode local --nodes both --experiments all --repetitions 3 --requests 10
-  ```
-
-- **Executar benchmark completo no Docker Swarm (na VM1 Manager):**
-  ```bash
-  python3 collect_metrics.py --mode swarm --nodes both --experiments all --repetitions 3 --requests 10
-  ```
-
-- **Executar apenas um cenário específico (ex.: alta contenção com 10 nós):**
-  ```bash
-  python3 collect_metrics.py --mode local --nodes 10 --experiments high --repetitions 3
-  ```
-
-- **Gerar gráficos e figuras para análise teórica:**
-  ```bash
-  python3 results/generate_charts.py
-  ```
-
----
-
-### 7.2. Especificações do Ambiente de Testes
-
-Os experimentos locais reportados abaixo foram executados no seguinte ambiente de hardware e software:
-
-- **Processador:** AMD Ryzen 5 4600H with Radeon Graphics (6 núcleos físicos, 12 threads @ 3.0 GHz base / 4.0 GHz boost)
-- **Memória RAM:** 16 GB DDR4 (14.9 GiB reconhecidos pelo sistema)
-- **Sistema Operacional:** Linux x86_64 (CachyOS Linux, Kernel 7.3.3-1-cachyos, PREEMPT_DYNAMIC)
-- **Docker Engine:** Versão 29.9.3, build 5457199aa5 (Docker Compose v2 e Swarm integrados)
-- **Python:** Versão 3.13.15 (Host para o orquestrador `collect_metrics.py`) / Python 3.12-alpine (Contêineres)
-
----
-
-### 7.3. Resultados Empíricos — Execução Local
-
-Foram executadas **20 rodadas de teste**, contemplando a prova de instrumentação, carga normal, alta contenção e carga desigual para topologias de 5 e 10 nós, com 3 repetições independentes com sementes distintas (`52`, `62` e `72`).
-
-#### Tabela Consolidada de Execuções Locais (`results/metrics_results_local.csv`)
-
-| Experimento | Topologia | Rep. | Semente | Reqs/Cliente | Total Esperado | Total Concluído | Violações de Mutex | Máx. Concorrente | Tempo Total (s) | Mensagens Protocolo | Mensagens / Entrada | Espera Mediana (ms) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **disabled_sync** | 5 nós | 1 | 52 | 10 | 50 | 50 | **48** | **5** | 8.02 | 0 | 0.00 | 0.00 |
-| **disabled_sync** | 10 nós | 1 | 52 | 10 | 100 | 100 | **99** | **10** | 8.02 | 0 | 0.00 | 0.00 |
-| **normal_contention** | 5 nós | 1 | 52 | 10 | 50 | 50 | **0** | **1** | 41.09 | 144 | 2.88 | 171.88 |
-| **normal_contention** | 5 nós | 2 | 62 | 10 | 50 | 50 | **0** | **1** | 41.09 | 143 | 2.86 | 444.39 |
-| **normal_contention** | 5 nós | 3 | 72 | 10 | 50 | 50 | **0** | **1** | 40.09 | 142 | 2.84 | 225.12 |
-| **normal_contention** | 10 nós | 1 | 52 | 10 | 100 | 100 | **0** | **1** | 61.12 | 355 | 3.55 | 2588.68 |
-| **normal_contention** | 10 nós | 2 | 62 | 10 | 100 | 100 | **0** | **1** | 66.14 | 352 | 3.52 | 2460.86 |
-| **normal_contention** | 10 nós | 3 | 72 | 10 | 100 | 100 | **0** | **1** | 58.12 | 351 | 3.51 | 2415.54 |
-| **high_contention** | 5 nós | 1 | 52 | 10 | 50 | 50 | **0** | **1** | 33.07 | 147 | 2.94 | 2622.31 |
-| **high_contention** | 5 nós | 2 | 62 | 10 | 50 | 50 | **0** | **1** | 29.06 | 147 | 2.94 | 2217.99 |
-| **high_contention** | 5 nós | 3 | 72 | 10 | 50 | 50 | **0** | **1** | 31.08 | 147 | 2.94 | 2439.09 |
-| **high_contention** | 10 nós | 1 | 52 | 10 | 100 | 100 | **0** | **1** | 59.12 | 375 | 3.75 | 5180.63 |
-| **high_contention** | 10 nós | 2 | 62 | 10 | 100 | 100 | **0** | **1** | 59.13 | 354 | 3.54 | 5346.44 |
-| **high_contention** | 10 nós | 3 | 72 | 10 | 100 | 100 | **0** | **1** | 61.14 | 372 | 3.72 | 5426.89 |
-| **unequal_load** | 5 nós | 1 | 52 | 10 | 50 | 50 | **0** | **1** | 40.08 | 130 | 2.60 | 252.42 |
-| **unequal_load** | 5 nós | 2 | 62 | 10 | 50 | 50 | **0** | **1** | 41.09 | 133 | 2.66 | 292.08 |
-| **unequal_load** | 5 nós | 3 | 72 | 10 | 50 | 50 | **0** | **1** | 40.09 | 125 | 2.50 | 291.75 |
-| **unequal_load** | 10 nós | 1 | 52 | 10 | 100 | 100 | **0** | **1** | 60.14 | 358 | 3.58 | 2533.24 |
-| **unequal_load** | 10 nós | 2 | 62 | 10 | 100 | 100 | **0** | **1** | 60.13 | 355 | 3.55 | 2432.23 |
-| **unequal_load** | 10 nós | 3 | 72 | 10 | 100 | 100 | **0** | **1** | 58.12 | 332 | 3.32 | 2369.64 |
-
-#### Resumo Estatístico Comparativo (Médias das Repetições)
-
-| Cenário de Teste | Topologia | Violações de Mutex | Máx. Concorrente | Tempo Médio Total (s) | Mensagens Médias por Entrada | Espera Mediana Média (ms) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Prova de Instrumentação** | 5 nós | **48** | **5** | 8.02 s | 0.00 | 0.00 ms |
-| **Prova de Instrumentação** | 10 nós | **99** | **10** | 8.02 s | 0.00 | 0.00 ms |
-| **Carga Normal** | 5 nós | **0** | **1** | 40.76 s | **2.86** | 280.46 ms |
-| **Carga Normal** | 10 nós | **0** | **1** | 61.79 s | **3.53** | 2488.36 ms |
-| **Alta Contenção** | 5 nós | **0** | **1** | 31.07 s | **2.94** | 2426.46 ms |
-| **Alta Contenção** | 10 nós | **0** | **1** | 59.80 s | **3.67** | 5317.99 ms |
-| **Carga Desigual** | 5 nós | **0** | **1** | 40.42 s | **2.59** | 278.75 ms |
-| **Carga Desigual** | 10 nós | **0** | **1** | 59.46 s | **3.48** | 2445.04 ms |
-
----
-
-### 7.4. Análise Teórica dos Resultados Empíricos
-
-O confronto entre as métricas coletadas e a fundamentação teórica de Naimi–Tréhel (1996) e sistemas distribuídos evidencia quatro conclusões fundamentais:
-
-#### 1. Garantia Estrita de Exclusão Mútua (*Safety*)
-- **Eficácia da Prova de Instrumentação:** No teste com sincronização desabilitada (`disabled_sync`), o observador registrou **48 sobreposições** (com até 5 processos simultâneos na SC) em 5 nós e **99 sobreposições** (com até 10 processos simultâneos na SC) em 10 nós. Isso comprova que a ausência de violações nos testes coordenados não decorre de artefatos temporais ou desacoplamento dos clientes, mas da eficácia real do protocolo.
-- **Isolamento Concorrente Absoluto:** Em todas as **18 rodadas coordenadas** (totalizando 1.350 entradas em seção crítica), registrou-se **rigorosamente 0 violações** de exclusão mútua (`overlap_events = 0`) e concorrência máxima de exatamente 1 (`max_concurrent = 1`).
-
-#### 2. Conformidade com a Complexidade Logarítmica — O(log N)
-O número teórico de mensagens por entrada no algoritmo de Naimi–Tréhel é delimitado pela soma harmônica $H_{N-1} = \sum_{i=1}^{N-1} \frac{1}{i}$ para o encaminhamento do `Request` ao longo dos ponteiros `father`, somada a exatamente **1 mensagem** para o repasse direto do `Token` do portador ao solicitante:
-$$\bar{M}(N) = H_{N-1} + 1 \approx \ln(N - 1) + \gamma + 1$$
-
-- **Topologia de 5 nós ($N=5$):**
-  $$H_4 + 1 = \left(1 + \frac{1}{2} + \frac{1}{3} + \frac{1}{4}\right) + 1 \approx 2{,}083 + 1 = 3{,}083\text{ msgs/entrada}$$
-  - *Média empírica medida:* **2.86 msgs/entrada** (Normal), **2.94 msgs/entrada** (Alta Contenção) e **2.59 msgs/entrada** (Desigual). Todas abaixo da cota teórica superior média.
-- **Topologia de 10 nós ($N=10$):**
-  $$H_9 + 1 = \left(\sum_{i=1}^9 \frac{1}{i}\right) + 1 \approx 2{,}829 + 1 = 3{,}829\text{ msgs/entrada}$$
-  - *Média empírica medida:* **3.53 msgs/entrada** (Normal), **3.67 msgs/entrada** (Alta Contenção) e **3.48 msgs/entrada** (Desigual).
-- **Taxa de Crescimento ao Dobrar Participantes:**
-  - O acréscimo médio de mensagens observado ao passar de 5 para 10 nós foi de apenas $+0{,}67$ (Normal), $+0{,}73$ (Alta) e $+0{,}90$ (Desigual).
-  - O valor teórico de acréscimo harmônico é $\ln(10) - \ln(5) = \ln(2) \approx 0{,}693$ mensagens adicionais. A correspondência entre o modelo analítico e a medição empírica é quase exata, refutando a escala linear $\mathcal{O}(N)$ característica de algoritmos em anel (Token Ring), que teria dobrado o número de mensagens de $2{,}5$ para $5{,}0$.
+### 7.3. Gráficos e Interpretação dos Resultados
 
 <p align="center">
-  <img src="results/charts/01_complexidade_mensagens.png" alt="Complexidade de Mensagens Naimi-Tréhel vs. Cota Teórica Harmônica" width="850">
+  <img src="results/charts/01_latencia_p50_p95_cenarios.png" alt="Latência p50 vs p95 por Cenário" width="850">
 </p>
-
-#### 3. Dinâmica de Espera e Fila FIFO (*Liveness* e Ausência de Starvation)
-- Sob **Alta Contenção**, os clientes solicitam o recurso sem pausa (`CLIENT_MIN_SLEEP=0`). A espera deixa de ser dominada por intervalos ociosos e passa a refletir estritamente o esvaziamento sequencial da fila distribuída `next_queue`.
-- **Fundamentação Estatística:** Como a permanência na seção crítica é uniformemente distribuída entre $0{,}2\text{ s}$ e $1{,}0\text{ s}$, a distribuição é perfeitamente simétrica, fazendo com que a média coincida com a mediana teórica ($\mu = \text{mediana} = 0{,}6\text{ s}$). Por extensão da soma de variáveis simétricas independentes, a mediana teórica de espera para um nó enfileirado na cauda atrás dos $(N-1)$ demais processos concorrentes é exatamente $(N - 1) \times \mu_{CS}$:
-  - **Em 5 nós ($N=5$):** Espera pelos 4 predecessores $\rightarrow 4 \times 0{,}6\text{ s} = 2{,}4\text{ s} = 2.400\text{ ms}$. A mediana medida foi de **2.426 ms** (desvio de apenas **+1,1%**).
-  - **Em 10 nós ($N=10$):** Espera pelos 9 predecessores $\rightarrow 9 \times 0{,}6\text{ s} = 5{,}4\text{ s} = 5.400\text{ ms}$. A mediana medida foi de **5.318 ms** (desvio de apenas **-1,5%**).
-- A correspondência rigorosa (aderência $\ge$ **98,5%** ao modelo analítico) confirma a ordenação estrita FIFO de `next_queue` e comprova matematicamente a **ausência de starvation**: nenhum processo foi ultrapassado arbitrariamente ou retido além do tempo determinístico de serviço dos predecessores.
 
 <p align="center">
-  <img src="results/charts/02_espera_fila_fifo.png" alt="Espera Mediana sob Alta Contenção vs. Previsão Teórica FIFO" width="850">
+  <img src="results/charts/02_indisponibilidade_recuperacao.png" alt="Indisponibilidade, Recuperação e Catch-up" width="850">
 </p>
-
-#### 4. Efeito de Localidade na Carga Desigual
-- No cenário de **Carga Desigual**, onde `client1` realizou requisições frequentes em rajada (intervalo de $0{,}1\text{ s}$ a $0{,}3\text{ s}$ contra $1\text{ a }5\text{ s}$ dos demais), o número médio de mensagens por entrada sofreu redução quando comparado à Carga Normal:
-  - **Topologia de 5 nós ($N=5$):** O tráfego médio caiu de $2{,}86$ para **2.59 msgs/entrada** (média exata de $2{,}587$), alcançando uma economia de **-9,6%** (-0,27 msgs/entrada).
-  - **Topologia de 10 nós ($N=10$):** O tráfego médio caiu de $3{,}53$ para **3.48 msgs/entrada**, com economia de **-1,2%** (-0,04 msgs/entrada).
-- **Explicação Teórica (Reuso Local do Token):** Quando o `node1` recebe novas requisições em rajada enquanto ainda detém a posse do token (`has_token == True`), a entrada na seção crítica é concedida localmente sem nenhuma troca de mensagens pela rede (`0 msgs`). A reversão de caminhos otimiza naturalmente rajadas locais, beneficiando nós com maior demanda sem penalizar a garantia de repasse aos demais nós enfileirados.
-- **Por que a Economia é Superior em 5 Nós (-9,6% vs. -1,2%)?**
-  - Em **5 nós**, o nó em rajada (`node1`) representa **20%** de todos os clientes do cluster. Como os outros 4 nós realizam requisições com intervalos espaçados ($1\text{ a }5\text{ s}$), a probabilidade de disputa simultânea é baixa, permitindo que `node1` emende múltiplas entradas consecutivas retendo o token localmente antes que outro nó o solicite.
-  - Em **10 nós**, há **9 outros concorrentes ativos** (90% do cluster). A probabilidade estocástica de que ao menos um dos outros 9 clientes gere um `REQUEST` e enfileire-se em `next_queue` durante o ciclo é expressivamente maior, obrigando `node1` a despachar o token pela rede com mais frequência e diluindo o ganho de localidade.
 
 <p align="center">
-  <img src="results/charts/03_efeito_localidade.png" alt="Efeito de Localidade e Reuso do Token na Carga Desigual" width="850">
+  <img src="results/charts/03_reenvios_deduplicacao.png" alt="Reenvios, Deduplicação e Conflitos de Log" width="850">
 </p>
+
+<p align="center">
+  <img src="results/charts/04_classificacao_verificador.png" alt="Classificação Oficial do Verificador" width="850">
+</p>
+
+1. **Segurança Absoluta e Integridade (`applied_multiple = 0`, `lost_confirmed = 0`, `overlap = 0`):** Em todas as **25 rodadas** (totalizando **1.204 operações legítimas** sobre $R$), o verificador oficial confirmou **100% aplicados exatamente uma vez**, zero duplicações, zero perdas confirmadas, zero violações de exclusão mútua no Cluster Sync e 100% de convergência após reintegração.
+2. **Distinção Líder vs. Seguidor (Momento 1):** A queda de um seguidor ocioso (`f2_m1_follower_idle`) produziu **0,00 ms** de indisponibilidade, pois as threads replicadoras dedicadas por peer isolam o atraso de rede/DNS do seguidor morto enquanto o líder continua comitando com o segundo seguidor. Já a queda do líder (`f2_m1_leader_idle`) gerou **817,20 ms** médios de indisponibilidade, refletindo diretamente o intervalo `ELECTION_TIMEOUT` (`450–900 ms`).
+3. **Diferença Precisa entre Momento 2a (`dedup = 0`) e Momento 2b (`dedup = 3`):**
+   - Em `f2_m2_before_append` (crash antes do WAL), o pedido não havia sido persistido em lugar algum; os **4 reenvios** foram aplicados pela primeira vez pelo novo líder (`dedup_hits = 0`).
+   - Em `f2_m2_before_reply` (crash após commit em maioria e antes do ACK), a resposta HTTP foi perdida, mas o novo líder já possuía a entrada no histórico; todos os **3 reenvios** acionaram a deduplicação atômica (`dedup_hits = 1` por repetição), devolvendo `COMMITTED` sem incrementar $R$ duas vezes.
+4. **Conflitos de Log e Restrição de Eleição no Momento 3:**
+   - Em `f2_m3_replication_conflict`, o antigo líder gravou uma entrada órfã em seu WAL com `replicate_to_n=0` antes de cair; ao ser reintegrado, detectou e truncou o conflito de termo (`log_conflicts_resolved = 1` nas reps 1 e 2; na rep 3 o heartbeat periódico paralelo de 120ms replicou a entrada milissegundos antes do `os._exit(1)`, convertendo o reenvio em `dedup=1` — em ambos os casos, $R=50$ convergiu perfeitamente).
+   - Em `f2_m3_replication_partial` (`replicate_to_n=1`), apenas o seguidor que recebeu a entrada venceu a eleição (regra da Seção 5.4.1), confirmou a entrada via `NOOP` no novo termo (Seção 5.4.2) e deduplicou todos os reenvios (`dedup_hits = 4`).
+5. **Bloqueio Seguro na Perda de Quórum (`f2_quorum_loss`):** Com 2 de 3 réplicas fora do ar (apenas 1/3 viva), o sistema bloqueou novas escritas com segurança durante toda a janela de falha (`downtime = 6.259 ms` médios) sem eleger líder ilegítimo nem corromper $R$, recuperando automaticamente em `1.169 ms` médios após o retorno da 2ª réplica.
 
 ---
 
-### 7.5. Resultados em Nuvem (Docker Swarm — Oracle Cloud Infrastructure)
+## 8. Respostas às Questões para Discussão no Seminário (Seção 8 do TP3)
 
-Os testes distribuídos foram executados em um cluster de **3 máquinas virtuais na Oracle Cloud Infrastructure (OCI)** orquestradas via **Docker Swarm**, interligadas por rede `overlay` com encapsulamento VXLAN.
-
-
-#### Tabela Consolidada de Execuções em Nuvem (`results/metrics_results_swarm.csv`)
-
-| Experimento | Topologia | Rep. | Semente | Reqs/Cliente | Total Concluído | Violações de Mutex | Máx. Concorrente | Tempo Total (s) | Mensagens Protocolo | Mensagens / Entrada | Espera Mediana (ms) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **disabled_sync** | 5 nós | 1 | 52 | 10 | 50 | **44** | **4** | 10.03 | 0 | 0.00 | 0.00 |
-| **disabled_sync** | 10 nós | 1 | 52 | 10 | 100 | **99** | **10** | 9.03 | 0 | 0.00 | 0.00 |
-| **normal_contention** | 5 nós | 1 | 52 | 10 | 50 | **0** | **1** | 42.13 | 143 | 2.86 | 462.19 |
-| **normal_contention** | 5 nós | 2 | 62 | 10 | 50 | **0** | **1** | 39.10 | 146 | 2.92 | 224.70 |
-| **normal_contention** | 5 nós | 3 | 72 | 10 | 50 | **0** | **1** | 41.12 | 140 | 2.80 | 387.39 |
-| **normal_contention** | 10 nós | 1 | 52 | 10 | 100 | **0** | **1** | 61.17 | 344 | 3.44 | 2466.17 |
-| **normal_contention** | 10 nós | 2 | 62 | 10 | 100 | **0** | **1** | 68.20 | 363 | 3.63 | 2485.48 |
-| **normal_contention** | 10 nós | 3 | 72 | 10 | 100 | **0** | **1** | 60.16 | 334 | 3.34 | 2387.87 |
-| **high_contention** | 5 nós | 1 | 52 | 10 | 50 | **0** | **1** | 30.09 | 155 | 3.10 | 2171.97 |
-| **high_contention** | 5 nós | 2 | 62 | 10 | 50 | **0** | **1** | 31.09 | 156 | 3.12 | 2443.82 |
-| **high_contention** | 5 nós | 3 | 72 | 10 | 50 | **0** | **1** | 33.09 | 159 | 3.18 | 2540.62 |
-| **high_contention** | 10 nós | 1 | 52 | 10 | 100 | **0** | **1** | 61.17 | 336 | 3.36 | 5627.83 |
-| **high_contention** | 10 nós | 2 | 62 | 10 | 100 | **0** | **1** | 60.18 | 359 | 3.59 | 5669.23 |
-| **high_contention** | 10 nós | 3 | 72 | 10 | 100 | **0** | **1** | 66.19 | 363 | 3.63 | 5815.28 |
-| **unequal_load** | 5 nós | 1 | 52 | 10 | 50 | **0** | **1** | 40.10 | 125 | 2.50 | 329.71 |
-| **unequal_load** | 5 nós | 2 | 62 | 10 | 50 | **0** | **1** | 42.12 | 110 | 2.20 | 11.65 |
-| **unequal_load** | 5 nós | 3 | 72 | 10 | 50 | **0** | **1** | 41.12 | 125 | 2.50 | 375.88 |
-| **unequal_load** | 10 nós | 1 | 52 | 10 | 100 | **0** | **1** | 62.17 | 351 | 3.51 | 2756.36 |
-| **unequal_load** | 10 nós | 2 | 62 | 10 | 100 | **0** | **1** | 65.18 | 356 | 3.56 | 2628.83 |
-| **unequal_load** | 10 nós | 3 | 72 | 10 | 100 | **0** | **1** | 66.19 | 357 | 3.57 | 3000.56 |
-
-#### Resumo Comparativo das Médias em Nuvem
-
-| Cenário de Teste | Topologia | Violações de Mutex | Máx. Concorrente | Tempo Médio Total (s) | Mensagens Médias por Entrada | Espera Mediana Média (ms) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Prova de Instrumentação** | 5 nós | **44** | **4** | 10.03 s | **0.00** | 0.00 ms |
-| **Prova de Instrumentação** | 10 nós | **99** | **10** | 9.03 s | **0.00** | 0.00 ms |
-| **Carga Normal** | 5 nós | **0** | **1** | 40.78 s | **2.86** | 358.09 ms |
-| **Carga Normal** | 10 nós | **0** | **1** | 63.18 s | **3.47** | 2446.51 ms |
-| **Alta Contenção** | 5 nós | **0** | **1** | 31.42 s | **3.13** | 2385.47 ms |
-| **Alta Contenção** | 10 nós | **0** | **1** | 62.51 s | **3.53** | 5704.11 ms |
-| **Carga Desigual** | 5 nós | **0** | **1** | 41.11 s | **2.40** | 239.08 ms |
-| **Carga Desigual** | 10 nós | **0** | **1** | 64.51 s | **3.55** | 2795.25 ms |
+1. **Quando uma operação pode ser confirmada (`COMMITTED`)?**  
+   No Raft, apenas quando o líder atual grava a entrada em seu WAL persistente (`fsync`), replica via `AppendEntries` para uma **maioria de réplicas** ($\ge \lfloor N/2 \rfloor + 1$, ou seja, 2 de 3 ou 3 de 5), avança `commit_index` para uma entrada do termo corrente e a máquina de estados determinística aplica a entrada em $R$.
+2. **Qual réplica pode responder a uma leitura?**  
+   - **Leitura linearizável (`?mode=linearizable`):** somente o **líder atual**, após confirmar via rodada de `AppendEntries` (*ReadIndex*) que ainda detém maioria e após `last_applied >= read_index`.
+   - **Leitura local (`?mode=local`):** qualquer réplica responde com seu estado local aplicado, podendo retornar dados defasados (*stale*) caso um seguidor ainda não tenha recebido ou aplicado os últimos commits.
+3. **Uma escrita confirmada pode desaparecer?**  
+   **Não**, dentro do contrato declarado (sem falhas bizantinas e com no máximo $\lfloor(N-1)/2\rfloor$ quedas simultâneas, e armazenamento durável em `fsync`). Como toda entrada `COMMITTED` está persistida em uma maioria de réplicas e a restrição de `RequestVote` (Seção 5.4.1) impede que qualquer candidato com log menos atualizado receba votos de uma maioria, todo futuro líder obrigatoriamente conterá a entrada confirmada em seu log.
+4. **Como distinguir pedido perdido de resposta perdida?**  
+   Do ponto de vista do cliente após um timeout (`UNKNOWN`), **não é possível distinguir** pela rede se o pacote caiu antes de chegar ao WAL (M2a) ou se a resposta `COMMITTED` se perdeu após o commit (M2b). Por isso o cliente reenvia mantendo o mesmo `request_id`, deixando para a camada de atualização atômica do Store a distinção exata via histórico `applied_requests`.
+5. **O que impede um pedido repetido de produzir dois efeitos?**  
+   A **deduplicação atômica por `request_id` dentro da máquina de estados `apply_committed()`** (e no *fast-path* de entradas já aplicadas). Mesmo que um pedido chegue múltiplas vezes por reenvio ou apareça em índices distintos de termos diferentes, `request_id in applied_requests` impede um segundo incremento em `counter`, retornando o resultado original (`deduplicated=True`).
+6. **Quem está autorizado a escrever após a troca de líder?**  
+   Apenas o **novo líder eleito com maioria de votos no novo `term`**, cuja eleição é restringida pelo log mais atualizado. Se o antigo líder ainda estiver ativo em uma partição minoritária, ele nunca alcança maioria em `AppendEntries` (não consegue avançar `commit_index`), e assim que recebe qualquer RPC com `term` maior faz `STEP_DOWN` para `FOLLOWER`. Na camada do Cluster Sync, o **fencing token** monotônico rejeita também escritas atrasadas vindas de processos Sync obsoletos (`409 STALE_FENCING_TOKEN`).
+7. **Qual é o efeito de perder uma réplica, o primário ou a maioria?**  
+   - **1 réplica seguidora (de 3):** impacto **nulo na disponibilidade** (`0 ms` de downtime); o líder continua operando normalmente com a outra réplica e depois envia as entradas faltantes na reintegração.
+   - **O primário/líder (de 3):** indisponibilidade temporária limitada ao `ELECTION_TIMEOUT` (`~500–900 ms`) até a eleição do novo líder, preservando todas as escritas já confirmadas e truncando eventuais entradas não replicadas do líder antigo na reintegração.
+   - **A maioria (2 de 3 ou 3 de 5):** **indisponibilidade total para novas escritas e leituras linearizáveis (bloqueio seguro)** até que a maioria seja restaurada; nenhuma escrita é confirmada nem há risco de *split-brain*.
 
 ---
 
-### 7.6. Análise Comparativa Cruzada: Ambiente Local vs. Nuvem (OCI)
+## 9. Referências
 
-A comparação direta entre os dados coletados no host de desenvolvimento (Local) e o cluster real de 3 máquinas virtuais na nuvem (Oracle Cloud) permite validar três propriedades fundamentais de sistemas distribuídos:
-
-#### Tabela Comparativa de Complexidade de Mensagens
-
-| Cenário de Teste | Topologia | Local (Docker Compose) | Nuvem OCI (Docker Swarm) | Variação (Δ) |
-| :--- | :---: | :---: | :---: | :---: |
-| **Carga Normal** | 5 nós | 2.86 msgs/entrada | 2.86 msgs/entrada | **0.00** |
-| **Carga Normal** | 10 nós | 3.53 msgs/entrada | 3.47 msgs/entrada | -0.06 |
-| **Alta Contenção** | 5 nós | 2.94 msgs/entrada | 3.13 msgs/entrada | +0.19 |
-| **Alta Contenção** | 10 nós | 3.67 msgs/entrada | 3.53 msgs/entrada | -0.14 |
-| **Carga Desigual** | 5 nós | 2.59 msgs/entrada | 2.40 msgs/entrada | -0.19 |
-| **Carga Desigual** | 10 nós | 3.48 msgs/entrada | 3.55 msgs/entrada | +0.07 |
-
-#### 1. Invariância Topológica do Número de Mensagens — O(log N)
-- Observa-se uma **equivalência quase exata** no número de mensagens de protocolo por entrada entre o ambiente local e a nuvem:
-  - Em 5 nós: **2.86 msgs/entrada** (Local) vs. **2.86 msgs/entrada** (Nuvem) em carga normal.
-  - Em 10 nós: **3.53 msgs/entrada** (Local) vs. **3.47 msgs/entrada** (Nuvem) em carga normal.
-- **Fundamentação:** Isso valida que a complexidade de mensagens do algoritmo de Naimi–Tréhel é uma propriedade **puramente lógica e topológica**, dependente unicamente do grafo em árvore e da sequência estocástica de pedidos, mantendo-se rigorosamente invariante independentemente da infraestrutura física subjacente.
-
-#### 2. Efeito do RTT Real e Encapsulamento de Rede VXLAN
-- **Diferença Estrutural de Comunicação:** Enquanto no ambiente local a comunicação ocorre via ponte de software (`bridge`) em memória RAM com latência quase nula ($< 0{,}05\text{ ms}$), na nuvem os pacotes transitam pelas interfaces físicas das 3 instâncias OCI e passam pela camada de encapsulamento **VXLAN (UDP 4789)** da rede `overlay` do Docker Swarm.
-- **Por que o Overhead só se Manifesta Expressivamente em 10 Nós?**
-  - **Serialização Cumulativa na Fila Cheia (Alta Contenção):**
-    - Em *Carga Normal*, a fila `next_queue` quase sempre está vazia ou contém apenas 1 nó, de modo que o RTT de rede não se acumula.
-    - Em *Alta Contenção com 10 nós*, a fila permanece permanentemente cheia com os **9 nós concorrentes**. Como a concessão da Seção Crítica é estritamente sequencial, o atraso de rede (RTT físico somado ao encapsulamento VXLAN) não é paralelo, mas **serializado ao longo dos 9 predecessores**: $\Delta T = \sum_{k=1}^{9} (\text{RTT}(k) + \text{VXLAN}(k)) \approx +386{,}12\text{ ms}$.
-    - Isso elevou a espera mediana de **5.317,99 ms** (Local) para **5.704,11 ms** (Nuvem OCI).
-  - **Tráfego Cruzado Inter-VM Contínuo (Carga Desigual):**
-    - Em *Carga Desigual com 10 nós*, o tráfego em rajada gerado por `client1` na VM1 exigiu sucessivas trocas de mensagens com os outros 9 nós distribuídos nas VMs 2 e 3, gerando um acréscimo de **+350,21 ms** na nuvem (**2.445,04 ms** no Local vs. **2.795,25 ms** na Nuvem).
-  - **Contraste com a Topologia de 5 Nós:**
-    - Em 5 nós, cerca de **40%** dos contêineres estavam co-alocados na mesma VM (comunicação intra-host sem trânsito externo) e a fila sob contenção possuía apenas 4 predecessores, tornando o atraso cumulativo insignificante diante do tempo de serviço na SC.
-
-<p align="center">
-  <img src="results/charts/04_overhead_rede_local_vs_nuvem.png" alt="Comparativo de Latência de Espera: Local vs. Nuvem OCI" width="850">
-</p>
-
-#### 3. Robustez e Eficácia da Exclusão Mútua (*Zero Violations*)
-- Sob ambas as infraestruturas, a sincronização do Cluster Sync atingiu **100% de sucesso**:
-  - **18 rodadas coordenadas locais:** 1.350 entradas na SC com **0 sobreposições**.
-  - **18 rodadas coordenadas na nuvem:** 1.350 entradas na SC distribuídas entre as 3 máquinas com **rigorosamente 0 sobreposições**.
-  - As provas de instrumentação (`disabled_sync`) reproduziram consistentemente violações maciças (**44 a 48** em 5 nós e **99** em 10 nós), ratificando a validade estatística e operacional de toda a instrumentação de telemetria.
-
----
-
-## 8. Referências Bibliográficas
-
-1. **Naimi, M., Tréhel, M., & Arnold, A. (1996).** *A Log(N) Distributed Mutual Exclusion Algorithm Based on Path Reversal.* Journal of Parallel and Distributed Computing, 34(1), 1–13. https://doi.org/10.1006/jpdc.1996.0041
-2. **Raymond, K. (1989).** *A Tree-Based Algorithm for Distributed Mutual Exclusion.* ACM Transactions on Computer Systems, 7(1), 61–77. https://doi.org/10.1109/12.24268
-3. **Singhal, M. (1993).** *A taxonomy of distributed mutual exclusion algorithms.* Journal of Parallel and Distributed Computing, 18(1), 94–101.
+1. **Ongaro, D., & Ousterhout, J. (2014).** *In Search of an Understandable Consensus Algorithm (Extended Version).* USENIX ATC. https://raft.github.io/raft.pdf
+2. **Naimi, M., Tréhel, M., & Arnold, A. (1996).** *A Log(N) Distributed Mutual Exclusion Algorithm Based on Path Reversal.* Journal of Parallel and Distributed Computing, 34(1), 1–13.
+3. **Kleppmann, M. (2016).** *How to do distributed locking.* (Fencing tokens e proteção contra atrasos de processo).
+4. **Apache ZooKeeper.** *Recipes and Solutions (referência de fencing e bloqueio cooperativo).* https://zookeeper.apache.org/doc/r3.9.2/recipes.html
